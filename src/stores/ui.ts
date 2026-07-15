@@ -3,6 +3,7 @@ import { ref } from "vue";
 import type { EditorMode } from "../editor/create-editor";
 import type { OutlineItem } from "../editor/typora-mode/outline";
 import type { ThemeId } from "../theme";
+import type { DocumentTab } from "../session/models";
 
 export type SidebarTab = "files" | "outline";
 
@@ -53,6 +54,11 @@ export const useUiStore = defineStore("ui", () => {
   const workspaceRoot = ref<string | null>(null);
   const expandedDirectories = ref<string[]>([]);
   const selectedTreePath = ref<string | null>(null);
+  const documentTabs = ref<DocumentTab[]>([]);
+  const activeTabId = ref<string | null>(null);
+  const fontFamily = ref("system");
+  const restoreLastSession = ref(true);
+  const settingsVisible = ref(false);
 
   function toggleTheme(): void {
     themeId.value = themeId.value === "light" ? "dark" : "light";
@@ -80,6 +86,25 @@ export const useUiStore = defineStore("ui", () => {
     }
   }
 
+  function setDocumentTabs(tabs: readonly DocumentTab[], activeId: string | null): void {
+    documentTabs.value = tabs.map((tab) => ({ ...tab }));
+    activeTabId.value = activeId;
+    const active = documentTabs.value.find((tab) => tab.id === activeId);
+    if (!active) return;
+    activeTitle.value = active.title;
+    activeEncoding.value = active.encoding;
+    isDirty.value = active.dirty;
+    hasExternalChange.value = active.externalConflict;
+  }
+
+  function openSettings(): void {
+    settingsVisible.value = true;
+  }
+
+  function closeSettings(): void {
+    settingsVisible.value = false;
+  }
+
   return {
     activeTitle,
     isDirty,
@@ -96,10 +121,18 @@ export const useUiStore = defineStore("ui", () => {
     workspaceRoot,
     expandedDirectories,
     selectedTreePath,
+    documentTabs,
+    activeTabId,
+    fontFamily,
+    restoreLastSession,
+    settingsVisible,
     toggleTheme,
     toggleEditorMode,
     toggleSidebar,
     closeSidebar,
     setSidebarWidth,
+    setDocumentTabs,
+    openSettings,
+    closeSettings,
   };
 });

@@ -32,7 +32,7 @@ import {
 } from "./composition-guard";
 import {
   editorWidthBucket,
-  measuredWidgetHeightChanged,
+  widgetGeometryRegistryFacet,
 } from "./widgets/height-cache";
 import { tableCreationKeymap, typoraCommandKeymap } from "./commands";
 import { collectEmphasisDecorations } from "./decorations/emphasis";
@@ -407,7 +407,6 @@ class TyporaModeView {
   private replaceAllLayout = true;
   private refreshQueued = false;
   private completeSyntaxTree = false;
-  private measureAfterRefresh = false;
   private destroyed = false;
 
   constructor(private readonly view: EditorView) {
@@ -427,18 +426,6 @@ class TyporaModeView {
         ...[previous, next]
           .filter((cell): cell is NonNullable<typeof cell> => cell !== null)
           .map((cell) => ({ from: cell.tableFrom, to: cell.tableFrom + 1 })),
-      ]);
-    }
-    const measuredWidgetRanges = update.transactions.flatMap((transaction) =>
-      transaction.effects
-        .filter((effect) => effect.is(measuredWidgetHeightChanged))
-        .map((effect) => effect.value),
-    );
-    if (measuredWidgetRanges.length > 0) {
-      this.measureAfterRefresh = true;
-      this.pendingStructuralRanges = mergeViewportRanges([
-        ...this.pendingStructuralRanges,
-        ...measuredWidgetRanges,
       ]);
     }
     if (update.docChanged) {
@@ -598,7 +585,6 @@ class TyporaModeView {
       ]);
       const replaceAllStructural = this.replaceAllStructural;
       const replaceAllLayout = this.replaceAllLayout;
-      const measureAfterRefresh = this.measureAfterRefresh;
       const structuralRanges = replaceAllStructural
         ? [{ from: 0, to: view.state.doc.length }]
         : this.pendingStructuralRanges;
@@ -623,7 +609,6 @@ class TyporaModeView {
       this.pendingLayoutRanges = [];
       this.forcedActiveRanges = [];
       this.completeSyntaxTree = false;
-      this.measureAfterRefresh = false;
       this.activeRanges = build.activeRanges;
       const effects = [setLayoutDecorations.of(build.layout)];
       if (replaceAllStructural || structuralRanges.length > 0) {
@@ -633,7 +618,6 @@ class TyporaModeView {
         effects,
         annotations: Transaction.addToHistory.of(false),
       });
-      if (measureAfterRefresh) view.requestMeasure();
     });
   }
 }
@@ -682,6 +666,9 @@ const editorWidthObserver = ViewPlugin.fromClass(
     private widthChanged(): void {
       const next = editorWidthBucket(this.view);
       if (next === this.bucket) return;
+      this.view.state.facet(widgetGeometryRegistryFacet)?.invalidate({
+        widthBucket: this.bucket,
+      });
       this.bucket = next;
       runOrDeferWidgetUpdate(this.view, () => {
         if (this.view.destroyed) return;

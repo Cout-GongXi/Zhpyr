@@ -1,4 +1,4 @@
-import { Facet, Transaction } from "@codemirror/state";
+import { Facet } from "@codemirror/state";
 import { type EditorView, WidgetType } from "@codemirror/view";
 import { resolveTauriInvoke } from "../../sync/tauri-sync";
 import { runOrDeferWidgetUpdate } from "../composition-guard";
@@ -7,13 +7,13 @@ import {
   type ImageActionDetails,
 } from "../image-assets";
 import {
-  cachedWidgetHeight,
-  cacheWidgetHeight,
   currentWidgetThemeKey,
   editorWidthBucket,
-  measuredWidgetHeightChanged,
   requestWidgetMeasure,
-  widgetHeightKey,
+  stableBlockHeight,
+  widgetGeometryKey,
+  type WidgetGeometryKeyParts,
+  type WidgetGeometryRegistry,
 } from "./height-cache";
 
 export interface DocumentContext {
@@ -74,10 +74,11 @@ export class ImageWidget extends WidgetType {
     readonly zoom = 100,
     readonly themeKey = currentWidgetThemeKey(),
     readonly widthBucket = 0,
+    readonly geometryRegistry: WidgetGeometryRegistry | null = null,
   ) {
     super();
     const effectiveZoom = this.representation === "html" ? this.zoom : 100;
-    this.heightEstimate = cachedWidgetHeight(
+    this.heightEstimate = this.geometryRegistry?.estimatedHeight(
       this.heightCacheKey,
       estimatedImageHeight(
         this.width,
@@ -85,7 +86,12 @@ export class ImageWidget extends WidgetType {
         effectiveZoom,
         intrinsicImageSize(this.source),
       ) + (this.active ? 8.8 * effectiveZoom / 100 : 0),
-    );
+    ) ?? estimatedImageHeight(
+      this.width,
+      this.widthBucket,
+      effectiveZoom,
+      intrinsicImageSize(this.source),
+    ) + (this.active ? 8.8 * effectiveZoom / 100 : 0);
   }
 
   primeIntrinsicSize(view: EditorView): void {
@@ -99,15 +105,9 @@ export class ImageWidget extends WidgetType {
         effectiveZoom,
         intrinsic,
       ) + (this.active ? 8.8 * effectiveZoom / 100 : 0);
-      if (!cacheWidgetHeight(this.heightCacheKey, height)) return;
-      queueMicrotask(() => {
-        runOrDeferWidgetUpdate(view, () => {
-          if (view.destroyed) return;
-          view.dispatch({
-            effects: measuredWidgetHeightChanged.of(this.ownerRange),
-            annotations: Transaction.addToHistory.of(false),
-          });
-        });
+      this.geometryRegistry?.record(this.heightCacheKey, this.geometryParts, height);
+      runOrDeferWidgetUpdate(view, () => {
+        if (!view.destroyed) view.requestMeasure();
       });
     });
   }
@@ -148,7 +148,7 @@ export class ImageWidget extends WidgetType {
       const scale = this.representation === "html" && this.zoom > 0
         ? this.zoom / 100
         : 1;
-      container.style.minHeight = `${this.heightEstimate / scale}px`;
+      stableBlockHeight(container, this.heightEstimate / scale);
     }
     if (this.active) container.classList.add("cm-md-image-widget-active-preview");
     if (this.width) container.style.width = this.width;
@@ -167,14 +167,13 @@ export class ImageWidget extends WidgetType {
     image.loading = "lazy";
     image.decoding = "async";
     image.addEventListener("load", () => {
-      container.style.minHeight = "";
-      requestWidgetMeasure(view, container, this.heightCacheKey, this.ownerRange);
+      requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
     });
     image.addEventListener("error", () => {
       runOrDeferWidgetUpdate(view, () => {
         if (!container.isConnected) return;
         markImageError(container, this);
-        requestWidgetMeasure(view, container, this.heightCacheKey, this.ownerRange);
+        requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
       });
     });
     container.append(image);
@@ -189,14 +188,14 @@ export class ImageWidget extends WidgetType {
             if (!container.isConnected) return;
             image.src = url;
             container.classList.remove("cm-md-image-widget-loading");
-            requestWidgetMeasure(view, container, this.heightCacheKey, this.ownerRange);
+            requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
           });
         })
         .catch(() => {
           runOrDeferWidgetUpdate(view, () => {
             if (!container.isConnected) return;
             markImageError(container, this);
-            requestWidgetMeasure(view, container, this.heightCacheKey, this.ownerRange);
+            requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
           });
         });
     }
@@ -216,12 +215,20 @@ export class ImageWidget extends WidgetType {
       this.source.kind === "local"
         ? `${this.source.documentId}\0${this.source.value}`
         : this.source.value;
-    return widgetHeightKey(
-      "image",
-      `${this.representation}\0${this.zoom}\0${this.width ?? ""}\0${source}`,
-      this.themeKey,
-      this.widthBucket,
-    );
+    return widgetGeometryKey(this.geometryRegistry, this.geometryParts);
+  }
+
+  private get geometryParts(): WidgetGeometryKeyParts {
+    const source = this.source.kind === "local"
+      ? `${this.source.documentId}\0${this.source.value}`
+      : this.source.value;
+    return {
+      kind: "image",
+      source,
+      theme: this.themeKey,
+      widthBucket: this.widthBucket,
+      variant: `${this.representation}:${this.zoom}:${this.width ?? "auto"}:${this.active ? "active" : "inactive"}`,
+    };
   }
 
   private get ownerRange(): { from: number; to: number } {

@@ -10,6 +10,7 @@ Zphyr 是面向 macOS 与 Windows 的高性能桌面 Markdown 编辑器。它以
 | --- | --- |
 | Markdown 编辑 | 标题、强调、链接、列表、任务、引用、行内/围栏代码、表格、图片、公式、Mermaid、HTML、脚注与大纲 |
 | 编辑模式 | 同一 `EditorView` 内切换 Typora/源码模式，正文、selection 与 history 不复制 |
+| 多标签与恢复 | 每标签独立 `EditorState`、undo/revision/dirty/conflict/outline/几何；app-data 元数据与 Rust Rope 原子草稿恢复 |
 | 输入与历史 | 中文 IME composition 保护、多选区、可撤销格式命令、列表/引用续写、表格键盘编辑 |
 | 文件 | 文件选择、编码检测、Rope 分块载入、32ms 增量同步、UTF-8 原子保存、外部变更哈希去重 |
 | 工作区 | 文件树、增量 watcher、创建/重命名/复制/废纸篓、系统打开与属性、路径越界防护 |
@@ -17,7 +18,7 @@ Zphyr 是面向 macOS 与 Windows 的高性能桌面 Markdown 编辑器。它以
 | 外观 | light/dark 语义主题、可调侧栏、原生窗口拖动、状态栏、透明活动滚动条 |
 | 性能 | Lezer 增量解析、受影响 Markdown block 重建、全文持久几何 Decoration、大文档基准 |
 
-多标签文档会话、崩溃草稿恢复与统一命令注册表正在下一阶段实现，见路线图。
+原生菜单、界面按钮和快捷键共用一个命令注册表；首轮设置覆盖主题、字体、默认编辑模式、侧栏与会话恢复。
 
 ## 架构
 
@@ -99,10 +100,8 @@ Vitest 仅扫描本项目的 `tests/**/*.test.ts`。功能代码、功能配置�
 
 ## 路线图
 
-- 每标签独立 `EditorState`、同步 revision、dirty/conflict、outline 与几何 registry。
-- 应用崩溃草稿、工作区和标签顺序恢复，包含 schema 兼容与磁盘冲突恢复。
-- 统一命令注册表，连接原生菜单、按钮与快捷键。
-- Chromium 1 MiB/20 MiB 真滚轮回归与 2px 文档锚点漂移门禁。
+- 持续扩展会话 schema 迁移、冲突差异查看与跨窗口标签协作。
+- 扩展 Chromium 真滚轮矩阵到更多平台 WebView 与超宽表格/复杂 HTML 组合。
 - 后续：主题编辑器、图片上传、拼写检查与自动更新。
 
 ## 参考项目与许可

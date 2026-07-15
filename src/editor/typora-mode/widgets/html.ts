@@ -1,10 +1,12 @@
 import DOMPurify from "dompurify";
 import { type EditorView, WidgetType } from "@codemirror/view";
 import {
-  cachedWidgetHeight,
   currentWidgetThemeKey,
   requestWidgetMeasure,
-  widgetHeightKey,
+  stableBlockHeight,
+  widgetGeometryKey,
+  type WidgetGeometryKeyParts,
+  type WidgetGeometryRegistry,
 } from "./height-cache";
 
 export class HtmlBlockWidget extends WidgetType {
@@ -16,12 +18,13 @@ export class HtmlBlockWidget extends WidgetType {
     readonly themeKey = currentWidgetThemeKey(),
     readonly widthBucket = 0,
     readonly sourceTo = sourcePosition + source.length,
+    readonly geometryRegistry: WidgetGeometryRegistry | null = null,
   ) {
     super();
-    this.heightEstimate = cachedWidgetHeight(
+    this.heightEstimate = this.geometryRegistry?.estimatedHeight(
       this.heightCacheKey,
       estimatedHtmlBlockHeight(this.source, this.widthBucket),
-    );
+    ) ?? estimatedHtmlBlockHeight(this.source, this.widthBucket);
   }
 
   eq(other: HtmlBlockWidget): boolean {
@@ -40,6 +43,7 @@ export class HtmlBlockWidget extends WidgetType {
     container.className = "cm-md-html-widget";
     container.dataset.mdSourcePosition = String(this.sourcePosition);
     container.dataset.theme = this.themeKey;
+    stableBlockHeight(container, this.heightEstimate);
     const shadow = container.attachShadow({ mode: "open" });
     const style = document.createElement("style");
     style.textContent = [
@@ -56,17 +60,17 @@ export class HtmlBlockWidget extends WidgetType {
     root.innerHTML = sanitizeHtmlBlock(this.source);
     for (const media of root.querySelectorAll("img, video, audio")) {
       media.addEventListener("load", () =>
-        requestWidgetMeasure(view, container, this.heightCacheKey, this.ownerRange),
+        requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts),
       );
       media.addEventListener("loadedmetadata", () =>
-        requestWidgetMeasure(view, container, this.heightCacheKey, this.ownerRange),
+        requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts),
       );
       media.addEventListener("error", () =>
-        requestWidgetMeasure(view, container, this.heightCacheKey, this.ownerRange),
+        requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts),
       );
     }
     shadow.append(style, root);
-    requestWidgetMeasure(view, container, this.heightCacheKey, this.ownerRange);
+    requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
     return container;
   }
 
@@ -75,11 +79,17 @@ export class HtmlBlockWidget extends WidgetType {
   }
 
   private get heightCacheKey(): string {
-    return widgetHeightKey("html", this.source, this.themeKey, this.widthBucket);
+    return widgetGeometryKey(this.geometryRegistry, this.geometryParts);
   }
 
-  private get ownerRange(): { from: number; to: number } {
-    return { from: this.sourcePosition, to: this.sourceTo };
+  private get geometryParts(): WidgetGeometryKeyParts {
+    return {
+      kind: "html",
+      source: this.source,
+      theme: this.themeKey,
+      widthBucket: this.widthBucket,
+      variant: "sanitized-shadow-dom",
+    };
   }
 
   ignoreEvent(): boolean {

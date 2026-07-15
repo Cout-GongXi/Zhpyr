@@ -1,10 +1,12 @@
 import { type EditorView, WidgetType } from "@codemirror/view";
 import { runOrDeferWidgetUpdate } from "../composition-guard";
 import {
-  cachedWidgetHeight,
   currentWidgetThemeKey,
   requestWidgetMeasure,
-  widgetHeightKey,
+  stableBlockHeight,
+  widgetGeometryKey,
+  type WidgetGeometryKeyParts,
+  type WidgetGeometryRegistry,
 } from "./height-cache";
 
 type KatexRenderer = typeof import("katex")["default"];
@@ -30,10 +32,11 @@ export class MathWidget extends WidgetType {
     readonly widthBucket = 0,
     readonly ownerFrom = sourcePosition,
     readonly ownerTo = sourcePosition + expression.length,
+    readonly geometryRegistry: WidgetGeometryRegistry | null = null,
   ) {
     super();
     this.heightEstimate = this.displayMode
-      ? cachedWidgetHeight(this.heightCacheKey, 52)
+      ? this.geometryRegistry?.estimatedHeight(this.heightCacheKey, 52) ?? 52
       : -1;
   }
 
@@ -57,6 +60,7 @@ export class MathWidget extends WidgetType {
       ? "cm-md-math-widget cm-md-math-widget-block"
       : "cm-md-math-widget cm-md-math-widget-inline";
     if (this.sourcePreview) element.classList.add("cm-md-math-widget-preview");
+    if (this.displayMode) stableBlockHeight(element, this.heightEstimate);
     element.dataset.mdSourcePosition = String(this.sourcePosition);
     element.textContent = this.expression;
     element.classList.add("cm-md-math-widget-pending");
@@ -73,7 +77,7 @@ export class MathWidget extends WidgetType {
               trust: false,
             });
             element.classList.remove("cm-md-math-widget-pending");
-            requestWidgetMeasure(view, element, this.heightCacheKey, this.ownerRange);
+            requestWidgetMeasure(view, element, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
           } catch {
             element.classList.add("cm-md-math-widget-error");
           }
@@ -83,7 +87,7 @@ export class MathWidget extends WidgetType {
         runOrDeferWidgetUpdate(view, () => {
           if (element.isConnected) {
             element.classList.add("cm-md-math-widget-error");
-            requestWidgetMeasure(view, element, this.heightCacheKey, this.ownerRange);
+            requestWidgetMeasure(view, element, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
           }
         });
       });
@@ -95,16 +99,17 @@ export class MathWidget extends WidgetType {
   }
 
   private get heightCacheKey(): string {
-    return widgetHeightKey(
-      `math:${this.displayMode ? "block" : "inline"}:${this.sourcePreview}`,
-      this.expression,
-      this.themeKey,
-      this.widthBucket,
-    );
+    return widgetGeometryKey(this.geometryRegistry, this.geometryParts);
   }
 
-  private get ownerRange(): { from: number; to: number } {
-    return { from: this.ownerFrom, to: this.ownerTo };
+  private get geometryParts(): WidgetGeometryKeyParts {
+    return {
+      kind: "math",
+      source: this.expression,
+      theme: this.themeKey,
+      widthBucket: this.widthBucket,
+      variant: `${this.displayMode ? "block" : "inline"}:${this.sourcePreview ? "preview" : "rendered"}`,
+    };
   }
 
   ignoreEvent(): boolean {

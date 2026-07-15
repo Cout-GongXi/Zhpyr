@@ -1,9 +1,11 @@
 import { type EditorView, WidgetType } from "@codemirror/view";
 import { runOrDeferWidgetUpdate } from "../composition-guard";
 import {
-  cachedWidgetHeight,
   requestWidgetMeasure,
-  widgetHeightKey,
+  stableBlockHeight,
+  widgetGeometryKey,
+  type WidgetGeometryKeyParts,
+  type WidgetGeometryRegistry,
 } from "./height-cache";
 
 type MermaidApi = typeof import("mermaid")["default"];
@@ -32,13 +34,14 @@ export class MermaidWidget extends WidgetType {
     readonly widthBucket = 0,
     readonly ownerFrom = sourcePosition,
     readonly ownerTo = sourcePosition + source.length,
+    readonly geometryRegistry: WidgetGeometryRegistry | null = null,
   ) {
     super();
     const lines = this.source.split(/\r\n|\n|\r/).filter((line) => line.trim()).length;
-    this.heightEstimate = cachedWidgetHeight(
+    this.heightEstimate = this.geometryRegistry?.estimatedHeight(
       this.heightCacheKey,
       Math.max(220, Math.min(1200, 200 + lines * 24)),
-    );
+    ) ?? Math.max(220, Math.min(1200, 200 + lines * 24));
   }
 
   eq(other: MermaidWidget): boolean {
@@ -59,8 +62,7 @@ export class MermaidWidget extends WidgetType {
     container.className = "cm-md-mermaid-widget cm-md-mermaid-widget-pending";
     container.dataset.mdSourcePosition = String(this.sourcePosition);
     container.dataset.theme = this.themeKey;
-    container.style.boxSizing = "border-box";
-    container.style.minHeight = `${this.heightEstimate}px`;
+    stableBlockHeight(container, this.heightEstimate);
     container.textContent = "Rendering Mermaid...";
 
     const renderVersion = ++mermaidRenderId;
@@ -95,7 +97,7 @@ export class MermaidWidget extends WidgetType {
                   wrapper.className = "mermaid-root";
                   wrapper.innerHTML = svg;
                   shadow.append(style, wrapper);
-                  requestWidgetMeasure(view, container, this.heightCacheKey, this.ownerRange);
+                  requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
                 });
               })
               .catch((error) =>
@@ -103,8 +105,9 @@ export class MermaidWidget extends WidgetType {
                   view,
                   container,
                   this.heightCacheKey,
+                  this.geometryRegistry,
+                  this.geometryParts,
                   () => this.cancelled,
-                  this.ownerRange,
                   error,
                 ),
               );
@@ -115,8 +118,9 @@ export class MermaidWidget extends WidgetType {
             view,
             container,
             this.heightCacheKey,
+            this.geometryRegistry,
+            this.geometryParts,
             () => this.cancelled,
-            this.ownerRange,
             error,
           ),
         );
@@ -135,11 +139,17 @@ export class MermaidWidget extends WidgetType {
   }
 
   private get heightCacheKey(): string {
-    return widgetHeightKey("mermaid", this.source, this.themeKey, this.widthBucket);
+    return widgetGeometryKey(this.geometryRegistry, this.geometryParts);
   }
 
-  private get ownerRange(): { from: number; to: number } {
-    return { from: this.ownerFrom, to: this.ownerTo };
+  private get geometryParts(): WidgetGeometryKeyParts {
+    return {
+      kind: "mermaid",
+      source: this.source,
+      theme: this.themeKey,
+      widthBucket: this.widthBucket,
+      variant: "rendered",
+    };
   }
 
   ignoreEvent(): boolean {
@@ -151,8 +161,9 @@ function renderError(
   view: EditorView,
   container: HTMLElement,
   heightCacheKey: string,
+  geometryRegistry: WidgetGeometryRegistry | null,
+  geometryParts: WidgetGeometryKeyParts,
   isCancelled: () => boolean,
-  ownerRange: { from: number; to: number },
   error: unknown,
 ): void {
   runOrDeferWidgetUpdate(view, () => {
@@ -160,7 +171,7 @@ function renderError(
     container.classList.remove("cm-md-mermaid-widget-pending");
     container.classList.add("cm-md-mermaid-widget-error");
     container.textContent = compactError(error);
-    requestWidgetMeasure(view, container, heightCacheKey, ownerRange);
+    requestWidgetMeasure(view, container, geometryRegistry, heightCacheKey, geometryParts);
   });
 }
 

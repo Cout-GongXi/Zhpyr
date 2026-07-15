@@ -18,7 +18,7 @@ Lezer Markdown 负责增量语法树。Typora Mode 把 Decoration 分成两个�
 
 structural 层由 `StateField<TyporaDecorationState>` 提供，状态同时保存 `display`、`atomic` 和 `replacementRanges`；layout 层由独立 `StateField<DecorationSet>` 提供。点击 replacement 后，selection、forced active range 和两层 Decoration 在同一个 transaction 中更新。selection 更新先比较活动范围签名；composition 期间 StateField 只通过 transaction mapping 更新旧 Decoration。
 
-block Widget 的垂直间距必须使用可测量 padding，不得在 CodeMirror 管理的 widget 或 `.cm-line` 上使用未进入高度图的垂直 margin。图片、公式、表格、HTML 和 Mermaid 的实测高度按 widget 类型、源码、主题、渲染参数、表示形式与编辑区宽度 bucket 保存在有界缓存中；每个 widget 构造时捕获该缓存高度并把它纳入 `eq()`，确保离屏高度图不会重新使用旧 fallback。ResizeObserver 只在 width bucket 改变时 composition-safe 地触发一次重建和测量。异步渲染只有实测高度变化时才发出包含源码 owner range 的非历史 StateEffect，局部重建该结构块并请求 CodeMirror measure，不读取或修正 `scrollTop`。Mermaid pending DOM 从挂载起保留与源码行数对应的稳定 `min-height`，异步 SVG 显隐不改变基础占位。
+block Widget 的垂直间距必须进入 CodeMirror 高度模型，不得在 CodeMirror 管理的 widget 或 `.cm-line` 上使用未建模的垂直 margin。每个文档会话拥有独立 `WidgetGeometryRegistry`；key 包含文档 ID、Widget 类型、源码哈希、主题、编辑区宽度 bucket 和渲染变体，关闭会话时整体释放。图片、公式、表格、HTML 和 Mermaid 构造时从 registry 捕获稳定高度并把它纳入 `eq()`。测量只更新 registry 并调用 CodeMirror measure，不 dispatch transaction，也不重建 Widget。异步 pending/error/final 内容在固定高度、可内部滚动的外层容器内切换，因此滚动期间不会改变块高度。ResizeObserver 仅在 width bucket 变化时 composition-safe 地使对应宽度记录失效并重建结构层；实现不读取或修正 `scrollTop`。
 
 列表、引用和围栏补齐的 Enter 行为只检查当前行，不扫描全文。命令使用 `EditorState.changeByRange`，因此正向/反向选区和多光标不会构造无效 selection；composition 期间命令直接交还给 CodeMirror 与浏览器。
 
@@ -73,6 +73,14 @@ HTML Shadow DOM 直接消费可继承的 CSS variables。Mermaid widget 把 them
 ## 应用壳布局
 
 标题栏与编辑区共享 `--editor-bg`。侧栏使用 `--surface-bg`，跨过标题栏网格行从窗口顶部延伸到底部；主标题栏只覆盖侧栏右侧的编辑区，保持文档标题居中，右侧保留侧栏、源码模式和主题三个图标。文档状态不再占用跨越侧栏和正文的独立 grid 行，也没有单独背景或顶部分割线；它位于 `editor-surface` 右下角的固定状态层，编辑器为该层预留高度，因此状态文字不会遮挡正文。状态层默认 `pointer-events: none`，只展示保存状态、编码、Markdown 类型与当前编辑模式。
+
+标题栏下方的标签栏展示可序列化 `DocumentTab` 元数据。`DocumentSessionManager` 在 Vue/Pinia 外持有每标签的 `EditorState`、DocumentSync、outline、文档位置锚点和 WidgetGeometryRegistry；全应用只有一个 `EditorView`，切换标签时用 `setState` 保存/装入对应状态，再以文档位置 effect 对齐锚点，不存取像素 `scrollTop`。关闭标签会释放同步对象、Rust Rope/watcher 和整个几何 registry。
+
+原生菜单、标题栏按钮和键盘事件统一调用 `CommandRegistry`，覆盖新建、打开、保存、另存为、关闭、撤销/重做、侧栏、主题、源码模式和设置。Tauri 菜单只发送稳定 command ID，不直接实现另一套业务逻辑。
+
+## 会话与草稿恢复
+
+`PersistedAppSession` 带显式 schema version，保存工作区、标签顺序、活动标签、selection、文档锚点、UI 设置和草稿引用。元数据写入 Tauri app-data 的原子 JSON 文件；dirty 正文由 Rust 直接从 Rope 原子写入独立草稿。恢复时先比较持久化磁盘哈希与当前文件哈希，再把草稿装入原 document ID；缺失文件或哈希变化以 conflict 标签恢复，不静默覆盖磁盘。未知 schema 整体拒绝，不做部分恢复。
 
 右上角主题按钮只修改 Pinia 的 `themeId`。Vue 将新 ID 应用到根元素，并通过 CodeMirror theme Compartment reconfigure 当前 `EditorView`；该操作不修改 Markdown、selection 或 history，也不创建第二份编辑器状态。
 

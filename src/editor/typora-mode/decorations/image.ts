@@ -10,6 +10,7 @@ import {
   editorWidthBucket,
   resolveImageSource,
 } from "../widgets/image";
+import { widgetGeometryRegistryFacet } from "../widgets/height-cache";
 import {
   pushReplaceDecoration,
   pushReplacementRange,
@@ -56,6 +57,7 @@ export function collectImageDecorations(
       parts.zoom,
       view.state.facet(editorThemeIdFacet),
       editorWidthBucket(view),
+      view.state.facet(widgetGeometryRegistryFacet),
     );
     widget.primeIntrinsicSize(view);
     decorations.display.push(
@@ -80,6 +82,7 @@ export function collectImageDecorations(
     parts.zoom,
     view.state.facet(editorThemeIdFacet),
     editorWidthBucket(view),
+    view.state.facet(widgetGeometryRegistryFacet),
   );
   widget.primeIntrinsicSize(view);
   pushReplaceDecoration(

@@ -14,6 +14,7 @@
     "hooks:install": "git config core.hooksPath .githooks",
     "check": "npm run typecheck && npm run test:run && npm run build && npm run docs:check",
     "benchmark:core": "vitest run tests/large-document.test.ts tests/performance-metrics.test.ts --reporter=verbose",
+    "test:scroll": "node scripts/scroll-regression.mjs",
     "fixture:large": "node scripts/generate-large-markdown.mjs",
     "tauri": "tauri"
   },
@@ -40,7 +41,6 @@
     "@lezer/common": "^1.2.3",
     "@lezer/highlight": "^1.2.3",
     "@lezer/markdown": "^1.4.3",
-    "@milkdown/crepe": "^7.21.3",
     "@tauri-apps/api": "^2.8.0",
     "@tauri-apps/plugin-clipboard-manager": "^2.3.2",
     "@tauri-apps/plugin-dialog": "^2.6.0",
@@ -56,6 +56,7 @@
     "@types/node": "^24.5.2",
     "@vitejs/plugin-vue": "^6.0.1",
     "jsdom": "^27.0.0",
+    "playwright-core": "^1.61.1",
     "typescript": "~5.9.2",
     "vite": "^7.1.7",
     "vitest": "^3.2.4",

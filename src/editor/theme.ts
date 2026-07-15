@@ -2,6 +2,7 @@ import {
   Compartment,
   Facet,
   Transaction,
+  type EditorState,
   type Extension,
 } from "@codemirror/state";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -24,7 +25,7 @@ const semanticEditorThemeSpec = {
   ".cm-scroller": {
     overflow: "auto",
     fontFamily:
-      'ui-serif, Charter, "Bitstream Charter", "Noto Serif SC", "Songti SC", serif',
+      'var(--editor-font, ui-serif, Charter, "Bitstream Charter", "Noto Serif SC", "Songti SC", serif)',
     fontSize: "17px",
     lineHeight: "1.82",
   },
@@ -116,4 +117,12 @@ export function setEditorTheme(view: EditorView, themeId: ThemeId): void {
     ),
     annotations: Transaction.addToHistory.of(false),
   });
+}
+
+export function setEditorStateTheme(state: EditorState, themeId: ThemeId): EditorState {
+  if (state.facet(editorThemeIdFacet) === themeId) return state;
+  return state.update({
+    effects: editorThemeCompartment.reconfigure(editorThemeConfiguration(themeId)),
+    annotations: Transaction.addToHistory.of(false),
+  }).state;
 }

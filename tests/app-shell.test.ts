@@ -24,16 +24,17 @@ describe("phase three application shell", () => {
     const app = readSource("src/App.vue");
 
     expect(app).toContain('class="titlebar__icon-button"');
-    expect(app).toContain('@click="ui.toggleTheme"');
+    expect(app).toContain("appCommands.execute('view.toggleTheme')");
     expect(app).toContain(":aria-label=");
   });
 
   it("keeps sidebar, editor mode and theme controls in the titlebar", () => {
     const app = readSource("src/App.vue");
 
-    expect(app).toContain('@click="ui.toggleSidebar"');
-    expect(app).toContain('@click="ui.toggleEditorMode"');
-    expect(app).toContain('@click="ui.toggleTheme"');
+    expect(app).toContain("appCommands.execute('view.toggleSidebar')");
+    expect(app).toContain("appCommands.execute('view.toggleSourceMode')");
+    expect(app).toContain("appCommands.execute('view.toggleTheme')");
+    expect(app).toContain("<DocumentTabBar");
     expect(app).not.toContain("editorPane?.openFile()");
     expect(app).not.toContain("editorPane?.saveFile()");
     expect(app).not.toContain("editorPane?.reloadFile()");
@@ -49,7 +50,7 @@ describe("phase three application shell", () => {
     expect(pane.indexOf('class="statusbar"')).toBeGreaterThan(
       pane.indexOf('class="editor-surface"'),
     );
-    expect(editorPaneRule).toContain("grid-template-rows: 42px minmax(0, 1fr)");
+    expect(editorPaneRule).toContain("grid-template-rows: 76px minmax(0, 1fr)");
     expect(statusRule).toContain("position: absolute");
     expect(statusRule).toContain("pointer-events: none");
     expect(statusRule).not.toContain("border-top");
