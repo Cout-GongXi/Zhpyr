@@ -146,6 +146,31 @@ describe("DocumentSessionManager", () => {
     expect(view!.state.doc.toString()).toBe("unsaved memory text");
   });
 
+  it("flushes every document sync before a recovery snapshot is persisted", async () => {
+    const manager = createManager();
+    const firstSync = sync();
+    const secondSync = sync();
+    manager.add({
+      tab: tab("one"),
+      document: "one",
+      themeId: "light",
+      editorMode: "source",
+      sync: firstSync,
+    });
+    manager.add({
+      tab: tab("two"),
+      document: "two",
+      themeId: "light",
+      editorMode: "source",
+      sync: secondSync,
+    });
+
+    await manager.flushAll();
+
+    expect(firstSync.flush).toHaveBeenCalledOnce();
+    expect(secondSync.flush).toHaveBeenCalledOnce();
+  });
+
   it("rejects unknown session schemas without partially restoring them", () => {
     const valid = {
       schemaVersion: APP_SESSION_SCHEMA_VERSION,

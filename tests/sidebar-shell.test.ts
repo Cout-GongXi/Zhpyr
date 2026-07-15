@@ -43,20 +43,24 @@ describe("phase four sidebar shell", () => {
 
   it("uses pointer capture and one explicit editor measure when resizing ends", () => {
     const pane = readSource("src/components/EditorPane.vue");
+    const resizeHandler = pane.slice(
+      pane.indexOf("function finishSidebarResize"),
+      pane.indexOf("function handleSidebarResizeKeydown"),
+    );
 
     expect(pane).toContain("setPointerCapture(event.pointerId)");
     expect(pane).toContain("window.requestAnimationFrame(applyPendingSidebarWidth)");
     expect(pane).toContain("ui.setSidebarWidth(ui.sidebarWidth, true)");
     expect(pane).toContain("view.requestMeasure()");
     expect(pane).not.toContain("scrollTop");
-    expect(pane).not.toContain("dispatch({");
+    expect(resizeHandler).not.toContain("dispatch({");
   });
 
   it("provides an overlay sidebar and visual-only scrollbar activity", () => {
     const app = readSource("src/App.vue");
     const css = readSource("src/styles/app.css");
 
-    expect(app).toContain('@click="ui.toggleSidebar"');
+    expect(app).toContain("appCommands.execute('view.toggleSidebar')");
     expect(css).toContain(".editor-pane.is-sidebar-visible .outline-sidebar");
     expect(css).toContain(".sidebar-backdrop");
     expect(css).toContain(".is-scrolling");
@@ -78,7 +82,7 @@ describe("phase four sidebar shell", () => {
     expect(sidebar).toContain("显示文件属性");
     expect(sidebar).not.toContain("<select");
     expect(sidebar).not.toContain("window.prompt");
-    expect(css).toContain("grid-template-rows: 42px minmax(0, 1fr)");
+    expect(css).toContain("grid-template-rows: 76px minmax(0, 1fr)");
     expect(css).toContain("grid-row: 1 / -1");
     expect(css).toContain("left: var(--sidebar-width, 240px)");
   });

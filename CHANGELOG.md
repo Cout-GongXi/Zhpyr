@@ -9,6 +9,8 @@ All notable changes to Zphyr are documented here. The project follows Keep a Cha
 - Repository-wide documentation gate, tracked pre-commit hook, and CI quality workflow.
 - Workspace tree, source mode, semantic themes, local asset operations, expanded code-language support, and stable full-document Typora decoration architecture.
 - Document-session manager foundation with independent CodeMirror state, sync, outline, source anchor, conflict state, and Widget geometry registry.
+- Multi-tab application shell, app-data session metadata, atomic Rope drafts, shared native/UI command registry, and first-round settings.
+- Real Chrome scroll regression for generated 1 MiB and 20 MiB mixed Markdown fixtures.
 
 ### Changed
 

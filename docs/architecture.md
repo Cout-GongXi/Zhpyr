@@ -74,6 +74,14 @@ HTML Shadow DOM 直接消费可继承的 CSS variables。Mermaid widget 把 them
 
 标题栏与编辑区共享 `--editor-bg`。侧栏使用 `--surface-bg`，跨过标题栏网格行从窗口顶部延伸到底部；主标题栏只覆盖侧栏右侧的编辑区，保持文档标题居中，右侧保留侧栏、源码模式和主题三个图标。文档状态不再占用跨越侧栏和正文的独立 grid 行，也没有单独背景或顶部分割线；它位于 `editor-surface` 右下角的固定状态层，编辑器为该层预留高度，因此状态文字不会遮挡正文。状态层默认 `pointer-events: none`，只展示保存状态、编码、Markdown 类型与当前编辑模式。
 
+标题栏下方的标签栏展示可序列化 `DocumentTab` 元数据。`DocumentSessionManager` 在 Vue/Pinia 外持有每标签的 `EditorState`、DocumentSync、outline、文档位置锚点和 WidgetGeometryRegistry；全应用只有一个 `EditorView`，切换标签时用 `setState` 保存/装入对应状态，再以文档位置 effect 对齐锚点，不存取像素 `scrollTop`。关闭标签会释放同步对象、Rust Rope/watcher 和整个几何 registry。
+
+原生菜单、标题栏按钮和键盘事件统一调用 `CommandRegistry`，覆盖新建、打开、保存、另存为、关闭、撤销/重做、侧栏、主题、源码模式和设置。Tauri 菜单只发送稳定 command ID，不直接实现另一套业务逻辑。
+
+## 会话与草稿恢复
+
+`PersistedAppSession` 带显式 schema version，保存工作区、标签顺序、活动标签、selection、文档锚点、UI 设置和草稿引用。元数据写入 Tauri app-data 的原子 JSON 文件；dirty 正文由 Rust 直接从 Rope 原子写入独立草稿。恢复时先比较持久化磁盘哈希与当前文件哈希，再把草稿装入原 document ID；缺失文件或哈希变化以 conflict 标签恢复，不静默覆盖磁盘。未知 schema 整体拒绝，不做部分恢复。
+
 右上角主题按钮只修改 Pinia 的 `themeId`。Vue 将新 ID 应用到根元素，并通过 CodeMirror theme Compartment reconfigure 当前 `EditorView`；该操作不修改 Markdown、selection 或 history，也不创建第二份编辑器状态。
 
 ## 侧栏与滚动条

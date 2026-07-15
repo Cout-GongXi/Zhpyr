@@ -2,6 +2,9 @@ import { Transaction, type EditorState } from "@codemirror/state";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import {
   createEditorState,
+  documentLoad,
+  enableEditorStateGeometry,
+  setEditorStateEditable,
   setEditorStateDocumentContext,
   setEditorStateMode,
   type EditorMode,
@@ -29,6 +32,7 @@ export interface AddDocumentSessionOptions {
   editorMode: EditorMode;
   editable?: boolean;
   sync?: DocumentSync | null;
+  deferTyporaGeometry?: boolean;
 }
 
 export type CloseDecision = "save" | "discard" | "cancel";
@@ -73,6 +77,7 @@ export class DocumentSessionManager {
       sync: options.sync ?? null,
       outline: EMPTY_OUTLINE,
       geometryRegistry,
+      deferTyporaGeometry: options.deferTyporaGeometry,
       documentAnchor: 0,
     } satisfies DocumentSession;
 
@@ -173,15 +178,26 @@ export class DocumentSessionManager {
       session.tab.documentId,
       normalized,
     );
-    if (this.activeId === tabId) this.view.setState(session.state);
+    if (this.activeId === tabId) {
+      this.view.setState(session.state);
+      this.view.dispatch({
+        effects: EditorView.scrollIntoView(session.documentAnchor, { y: "start" }),
+        annotations: Transaction.addToHistory.of(false),
+      });
+    }
     this.emitTabs();
   }
 
   markDeleted(path: string): void {
     const normalized = normalizeDocumentPath(path);
-    const session = this.findByNormalizedPath(normalized);
-    if (!session) return;
-    session.tab.externalConflict = true;
+    for (const session of this.sessions.values()) {
+      if (
+        session.tab.path === normalized ||
+        session.tab.path?.startsWith(`${normalized}/`)
+      ) {
+        session.tab.externalConflict = true;
+      }
+    }
     this.emitTabs();
   }
 
@@ -203,6 +219,53 @@ export class DocumentSessionManager {
 
   setLoading(tabId: string, loading: DocumentTab["loading"]): void {
     this.require(tabId).tab.loading = loading;
+    this.emitTabs();
+  }
+
+  restorePosition(tabId: string, anchor: number, head: number, documentAnchor: number): void {
+    const session = this.require(tabId);
+    const length = session.state.doc.length;
+    session.state = session.state.update({
+      selection: {
+        anchor: Math.min(Math.max(0, anchor), length),
+        head: Math.min(Math.max(0, head), length),
+      },
+      annotations: Transaction.addToHistory.of(false),
+    }).state;
+    session.documentAnchor = Math.min(Math.max(0, documentAnchor), length);
+    if (this.activeId === tabId) {
+      this.view.setState(session.state);
+      this.view.dispatch({
+        effects: EditorView.scrollIntoView(session.documentAnchor, { y: "start" }),
+        annotations: Transaction.addToHistory.of(false),
+      });
+    }
+  }
+
+  appendChunk(tabId: string, text: string): void {
+    if (!text) return;
+    const session = this.require(tabId);
+    const state = this.activeId === tabId ? this.view.state : session.state;
+    const transaction = state.update({
+      changes: { from: state.doc.length, insert: text },
+      annotations: [documentLoad.of(true), Transaction.addToHistory.of(false)],
+    });
+    session.state = transaction.state;
+    if (this.activeId === tabId) this.view.dispatch(transaction);
+  }
+
+  finishLoading(tabId: string, mode: EditorMode): void {
+    const session = this.require(tabId);
+    const state = this.activeId === tabId ? this.view.state : session.state;
+    session.state = setEditorStateEditable(
+      enableEditorStateGeometry(state, mode),
+      true,
+    );
+    session.tab.loading = "idle";
+    if (this.activeId === tabId) {
+      this.view.setState(session.state);
+      this.view.requestMeasure();
+    }
     this.emitTabs();
   }
 
@@ -252,6 +315,24 @@ export class DocumentSessionManager {
 
   activeTabId(): string | null {
     return this.activeId;
+  }
+
+  async flushAll(): Promise<void> {
+    for (const session of this.sessions.values()) {
+      await session.sync?.flush();
+    }
+  }
+
+  async dispose(closeBackend = false): Promise<void> {
+    this.captureActiveState();
+    for (const session of this.sessions.values()) {
+      await session.sync?.dispose();
+      if (closeBackend) await this.options.onCloseDocument?.(session.tab.documentId);
+      session.geometryRegistry.dispose();
+    }
+    this.sessions.clear();
+    this.order = [];
+    this.activeId = null;
   }
 
   private handleDocumentChange(tabId: string, update: ViewUpdate): void {

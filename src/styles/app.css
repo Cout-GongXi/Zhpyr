@@ -57,12 +57,21 @@
   --syntax-operator: #3c6c88;
   --syntax-comment: #77736a;
   --syntax-string: #7a5732;
+  --editor-font: ui-serif, Charter, "Bitstream Charter", "Noto Serif SC", "Songti SC", serif;
   color: var(--text-primary);
   background: var(--editor-bg);
   font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
     "Microsoft YaHei", sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+}
+
+:root[data-editor-font="sans"] {
+  --editor-font: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+:root[data-editor-font="mono"] {
+  --editor-font: ui-monospace, "SFMono-Regular", "Cascadia Code", Consolas, monospace;
 }
 
 :root[data-theme="dark"] {
@@ -163,6 +172,100 @@ textarea {
   left: 0;
 }
 
+.document-tabbar {
+  position: absolute;
+  z-index: 9;
+  top: 42px;
+  right: 0;
+  left: var(--sidebar-width, 240px);
+  display: flex;
+  height: 34px;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--editor-bg);
+  user-select: none;
+}
+
+.app-shell:not(.is-sidebar-visible) .document-tabbar {
+  left: 0;
+}
+
+.document-tabbar__tabs {
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.document-tab {
+  display: flex;
+  width: 164px;
+  min-width: 96px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px 0 10px;
+  border: 0;
+  border-right: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  background: var(--surface-bg);
+  font-size: 12px;
+}
+
+.document-tab:hover,
+.document-tab.is-active {
+  color: var(--text-primary);
+  background: var(--editor-bg);
+}
+
+.document-tab.is-active {
+  box-shadow: inset 0 -2px var(--accent-color);
+}
+
+.document-tab.has-conflict .document-tab__state {
+  color: var(--danger-color);
+}
+
+.document-tab__state {
+  width: 9px;
+  color: var(--accent-color);
+  font-size: 9px;
+}
+
+.document-tab__title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.document-tab__close {
+  display: inline-grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 4px;
+}
+
+.document-tab__close:hover {
+  background: var(--surface-hover);
+}
+
+.document-tabbar__new {
+  display: inline-grid;
+  width: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border: 0;
+  border-right: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.document-tabbar__new:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
 .titlebar__document {
   color: var(--text-secondary);
 }
@@ -244,11 +347,57 @@ textarea {
   position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-width, 240px) minmax(0, 1fr);
-  grid-template-rows: 42px minmax(0, 1fr);
+  grid-template-rows: 76px minmax(0, 1fr);
   width: 100%;
   height: 100%;
   min-height: 0;
   background: var(--editor-bg);
+}
+
+.settings-backdrop {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 28%);
+}
+
+.settings-panel {
+  display: grid;
+  width: min(440px, calc(100vw - 32px));
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--widget-border);
+  border-radius: 12px;
+  background: var(--surface-raised);
+  box-shadow: 0 18px 60px rgb(0 0 0 / 20%);
+}
+
+.settings-panel header,
+.settings-panel label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.settings-panel h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.settings-panel button,
+.settings-panel select {
+  padding: 5px 9px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  color: var(--text-primary);
+  background: var(--surface-bg);
+}
+
+.settings-panel__check {
+  justify-content: flex-start !important;
 }
 
 .editor-pane:not(.is-sidebar-visible) {
@@ -674,7 +823,9 @@ textarea {
   }
 
   .titlebar,
-  .app-shell.is-sidebar-visible .titlebar {
+  .document-tabbar,
+  .app-shell.is-sidebar-visible .titlebar,
+  .app-shell.is-sidebar-visible .document-tabbar {
     left: 0;
   }
 

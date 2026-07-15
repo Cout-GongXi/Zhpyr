@@ -8,29 +8,25 @@ import {
   watch,
 } from "vue";
 import type { EditorView } from "@codemirror/view";
+import { redo, undo } from "@codemirror/commands";
 import SidebarPanel from "./SidebarPanel.vue";
 import {
-  appendDocumentChunk,
   createEditor,
-  enableDeferredEditorGeometry,
-  setEditorDocumentContext,
-  setEditorEditable,
-  setEditorMode,
-  setEditorTheme,
 } from "../editor/create-editor";
 import { scrollToOutlineItem, type OutlineItem } from "../editor/typora-mode/outline";
 import { runOrDeferWidgetUpdate } from "../editor/typora-mode/composition-guard";
 import {
   chooseAndOpenMarkdownFile,
   chooseMarkdownSavePath,
+  closeDocument,
   fileNameFromPath,
   isDesktopRuntime,
   listenForExternalDocumentChanges,
   openMarkdownPath,
   saveDocument,
   streamDocumentChunks,
-  unwatchDocument,
   relocateDocumentPath,
+  unwatchDocument,
   watchDocument,
   type ExternalDocumentChange,
   type OpenDocumentMetadata,
@@ -40,6 +36,24 @@ import { createDocumentSync } from "../editor/sync/tauri-sync";
 import type { DocumentSync, SyncState } from "../editor/sync/types";
 import { useUiStore } from "../stores/ui";
 import type { WorkspaceTreeEvent } from "../workspace/tauri-workspace";
+import {
+  DocumentSessionManager,
+  normalizeDocumentPath,
+  type DocumentSession,
+} from "../session/document-session-manager";
+import {
+  captureDocumentSessions,
+  persistDocumentSessions,
+  readPersistedDocumentSessions,
+} from "../session/session-persistence";
+import { restoreDocumentDraft } from "../session/tauri-session";
+import type { PersistedDraftReference, PersistedTab } from "../session/models";
+import {
+  APP_COMMANDS,
+  appCommands,
+  commandFromKeyboardEvent,
+  type AppCommandId,
+} from "../commands/registry";
 
 const host = useTemplateRef<HTMLDivElement>("host");
 const pane = useTemplateRef<HTMLElement>("pane");
@@ -47,8 +61,11 @@ const editorView = shallowRef<EditorView>();
 let documentSync: DocumentSync | undefined;
 let currentDocumentId = "welcome";
 let currentPath: string | undefined;
+let sessionManager: DocumentSessionManager | undefined;
 let busy = false;
 let unlistenExternalChanges: Unlisten | undefined;
+let unlistenNativeCommands: Unlisten | undefined;
+const commandDisposers: Array<() => void> = [];
 const ui = useUiStore();
 const scrollActivityTimers = new Map<HTMLElement, number>();
 let resizePointerId: number | undefined;
@@ -56,6 +73,9 @@ let resizeStartX = 0;
 let resizeStartWidth = 0;
 let pendingSidebarWidth: number | undefined;
 let resizeFrame = 0;
+let sessionPersistenceTimer = 0;
+let sessionPersistenceQueue: Promise<unknown> = Promise.resolve();
+let isShuttingDown = false;
 
 const starterDocument = `# 欢迎使用 zphyr
 
@@ -103,45 +123,17 @@ graph TD
 请直接在这里输入中文、Emoji 🎉，并测试撤销、复制和粘贴。
 `;
 
-function createView(
-  document: string,
-  editable = true,
-  documentPath?: string,
-  documentId = currentDocumentId,
-  deferTyporaGeometry = false,
-): EditorView | undefined {
-  if (!host.value) return;
-  return createEditor({
-    parent: host.value,
-    document,
-    editable,
-    documentPath,
-    documentId,
-    themeId: ui.themeId,
-    editorMode: ui.editorMode,
-    deferTyporaGeometry,
-    onOutlineChange(snapshot) {
-      ui.outlineItems = snapshot.items;
-      ui.activeOutlineId = snapshot.activeId;
-    },
-    onDocumentChange(update) {
-      ui.isDirty = true;
-      documentSync?.push(update);
-    },
-  });
-}
-
 watch(
   () => ui.themeId,
   (themeId) => {
-    if (editorView.value) setEditorTheme(editorView.value, themeId);
+    sessionManager?.setTheme(themeId);
   },
 );
 
 watch(
   () => ui.editorMode,
   (mode) => {
-    if (editorView.value) setEditorMode(editorView.value, mode);
+    sessionManager?.setEditorMode(mode);
   },
 );
 
@@ -152,6 +144,49 @@ watch(
     requestEditorLayoutMeasure();
   },
 );
+
+watch(
+  () => [
+    ui.workspaceRoot,
+    ui.themeId,
+    ui.fontFamily,
+    ui.editorMode,
+    ui.sidebarVisible,
+    ui.restoreLastSession,
+  ],
+  () => scheduleSessionPersistence(),
+);
+
+function scheduleSessionPersistence(delay = 1_200): void {
+  if (!isDesktopRuntime() || !ui.restoreLastSession || isShuttingDown) return;
+  if (sessionPersistenceTimer) window.clearTimeout(sessionPersistenceTimer);
+  sessionPersistenceTimer = window.setTimeout(() => {
+    sessionPersistenceTimer = 0;
+    void queueSessionPersistence().catch((error) => {
+      console.error("Failed to persist app session", error);
+    });
+  }, delay);
+}
+
+function queueSessionPersistence(): Promise<unknown> {
+  const manager = sessionManager;
+  if (!manager || !isDesktopRuntime() || !ui.restoreLastSession) {
+    return sessionPersistenceQueue;
+  }
+  const captured = captureDocumentSessions(manager);
+  const workspace = ui.workspaceRoot;
+  const settings = {
+    theme: ui.themeId,
+    fontFamily: ui.fontFamily,
+    defaultEditorMode: ui.editorMode,
+    sidebarVisible: ui.sidebarVisible,
+    restoreLastSession: ui.restoreLastSession,
+  };
+  sessionPersistenceQueue = sessionPersistenceQueue
+    .catch(() => undefined)
+    .then(() => persistDocumentSessions(manager, workspace, settings, captured));
+  return sessionPersistenceQueue;
+}
 
 function goToOutlineItem(item: OutlineItem): void {
   if (!editorView.value) return;
@@ -241,12 +276,196 @@ function handleAssetError(event: Event): void {
 }
 
 async function initializeWelcome(): Promise<void> {
-  documentSync = await createDocumentSync({
+  const sync = await createDocumentSync({
     documentId: currentDocumentId,
     initialText: starterDocument,
     onSyncStateChange: reportSyncState,
   });
-  editorView.value = createView(starterDocument);
+  sessionManager?.add({
+    tab: {
+      id: "welcome",
+      documentId: currentDocumentId,
+      title: "未命名.md",
+      path: null,
+      encoding: "UTF-8",
+      dirty: false,
+      externalConflict: false,
+      loading: "idle",
+    },
+    document: starterDocument,
+    themeId: ui.themeId,
+    editorMode: ui.editorMode,
+    sync,
+  });
+  syncActiveSession();
+  editorView.value?.focus();
+}
+
+async function restoreLastSession(): Promise<boolean> {
+  if (!isDesktopRuntime() || !ui.restoreLastSession) return false;
+  const persisted = await readPersistedDocumentSessions();
+  if (!persisted || persisted.tabs.length === 0) return false;
+
+  ui.themeId = persisted.ui.theme;
+  ui.fontFamily = persisted.ui.fontFamily;
+  ui.editorMode = persisted.ui.defaultEditorMode;
+  ui.sidebarVisible = persisted.ui.sidebarVisible;
+  ui.restoreLastSession = persisted.ui.restoreLastSession;
+  ui.workspaceRoot = persisted.workspace;
+
+  const tabsById = new Map(persisted.tabs.map((tab) => [tab.id, tab]));
+  const draftsByTab = new Map(persisted.drafts.map((draft) => [draft.tabId, draft]));
+  for (const tabId of persisted.tabOrder) {
+    const tab = tabsById.get(tabId);
+    if (!tab) continue;
+    await restorePersistedTab(tab, draftsByTab.get(tabId));
+  }
+  if (persisted.activeTabId) activateTab(persisted.activeTabId);
+  return sessionManager?.tabOrder().length !== 0;
+}
+
+async function restorePersistedTab(
+  tab: PersistedTab,
+  draft: PersistedDraftReference | undefined,
+): Promise<void> {
+  let metadata: OpenDocumentMetadata | null = null;
+  let conflict = false;
+  try {
+    if (draft) {
+      let currentHash: string | null = null;
+      let currentFileExists = false;
+      if (tab.path) {
+        try {
+          const disk = await openMarkdownPath(tab.path, tab.documentId);
+          currentHash = disk.diskHash;
+          currentFileExists = true;
+        } catch {
+          conflict = true;
+        }
+      }
+      const snapshot = await restoreDocumentDraft(tab.documentId, draft.draftId, tab.path);
+      conflict ||= Boolean(tab.path) && (
+        !currentFileExists || draft.diskHash !== currentHash
+      );
+      metadata = {
+        documentId: tab.documentId,
+        path: tab.path ?? "",
+        encoding: tab.encoding,
+        bytes: 0,
+        chars: snapshot.chars,
+        lines: snapshot.lines,
+        revision: snapshot.revision,
+        diskHash: currentHash ?? "",
+      };
+    } else if (tab.path) {
+      metadata = await openMarkdownPath(tab.path, tab.documentId);
+    }
+  } catch (error) {
+    console.error("Failed to restore persisted document", error);
+    conflict = true;
+  }
+
+  if (!metadata) {
+    const sync = await createDocumentSync({
+      documentId: tab.documentId,
+      initialText: "",
+      onSyncStateChange: reportSyncState,
+    });
+    sessionManager?.add({
+      tab: {
+        id: tab.id,
+        documentId: tab.documentId,
+        title: tab.title,
+        path: tab.path,
+        encoding: tab.encoding,
+        dirty: tab.dirty,
+        externalConflict: true,
+        loading: "error",
+      },
+      document: "",
+      themeId: ui.themeId,
+      editorMode: ui.editorMode,
+      sync,
+    });
+    return;
+  }
+
+  const sync = await createDocumentSync({
+    documentId: tab.documentId,
+    initialText: "",
+    initializeDocument: false,
+    initialRevision: metadata.revision,
+    onSyncStateChange: reportSyncState,
+  });
+  sessionManager?.add({
+    tab: {
+      id: tab.id,
+      documentId: tab.documentId,
+      title: tab.title,
+      path: tab.path,
+      encoding: tab.encoding,
+      dirty: tab.dirty,
+      externalConflict: conflict,
+      loading: "restoring",
+    },
+    document: "",
+    editable: false,
+    deferTyporaGeometry: true,
+    themeId: ui.themeId,
+    editorMode: ui.editorMode,
+    sync,
+  });
+  await streamDocumentChunks(metadata, (chunk) => {
+    sessionManager?.appendChunk(tab.id, chunk.text);
+  });
+  sessionManager?.finishLoading(tab.id, ui.editorMode);
+  sessionManager?.restorePosition(
+    tab.id,
+    tab.selectionAnchor,
+    tab.selectionHead,
+    tab.documentAnchor,
+  );
+  if (tab.path && !conflict) await watchDocument(tab.documentId, tab.path);
+}
+
+function syncActiveSession(): void {
+  const session = sessionManager?.activeSession();
+  currentDocumentId = session?.tab.documentId ?? "welcome";
+  currentPath = session?.tab.path ?? undefined;
+  documentSync = session?.sync ?? undefined;
+}
+
+function activateTab(tabId: string): void {
+  if (!sessionManager?.switchTo(tabId)) return;
+  syncActiveSession();
+  editorView.value?.focus();
+}
+
+async function newFile(): Promise<void> {
+  const documentId = crypto.randomUUID();
+  const tabId = crypto.randomUUID();
+  const sync = await createDocumentSync({
+    documentId,
+    initialText: "",
+    onSyncStateChange: reportSyncState,
+  });
+  sessionManager?.add({
+    tab: {
+      id: tabId,
+      documentId,
+      title: "未命名.md",
+      path: null,
+      encoding: "UTF-8",
+      dirty: false,
+      externalConflict: false,
+      loading: "idle",
+    },
+    document: "",
+    themeId: ui.themeId,
+    editorMode: ui.editorMode,
+    sync,
+  });
+  syncActiveSession();
   editorView.value?.focus();
 }
 
@@ -256,44 +475,42 @@ async function openFile(): Promise<void> {
     ui.statusText = "文件操作仅在桌面端可用";
     return;
   }
-  if (ui.isDirty && !window.confirm("当前文档尚未保存，仍要打开其他文件吗？")) {
-    return;
-  }
-
   let metadata: OpenDocumentMetadata | undefined;
   try {
     metadata = await chooseAndOpenMarkdownFile();
     if (!metadata) return;
     busy = true;
-    if (currentPath) await unwatchDocument(currentDocumentId);
-    await loadOpenedDocument(metadata);
-    await watchDocument(metadata.documentId, metadata.path);
+    if (await loadOpenedDocument(metadata)) {
+      await watchDocument(metadata.documentId, metadata.path);
+    }
   } catch (error) {
     console.error("Failed to open document", error);
     ui.statusText = "打开失败";
-    if (editorView.value) setEditorEditable(editorView.value, true);
   } finally {
     busy = false;
   }
 }
 
 async function openWorkspaceMarkdown(path: string): Promise<void> {
-  if (busy || path === currentPath) return;
-  if (ui.isDirty && !window.confirm("当前文档尚未保存，仍要打开其他文件吗？")) {
+  if (busy) return;
+  const existing = ui.documentTabs.find(
+    (tab) => tab.path === normalizeDocumentPath(path),
+  );
+  if (existing) {
+    activateTab(existing.id);
     return;
   }
 
   try {
     busy = true;
     const metadata = await openMarkdownPath(path);
-    if (currentPath) await unwatchDocument(currentDocumentId);
-    await loadOpenedDocument(metadata);
-    await watchDocument(metadata.documentId, metadata.path);
+    if (await loadOpenedDocument(metadata)) {
+      await watchDocument(metadata.documentId, metadata.path);
+    }
     ui.selectedTreePath = metadata.path;
   } catch (error) {
     console.error("Failed to open workspace document", error);
     ui.statusText = "打开失败";
-    if (editorView.value) setEditorEditable(editorView.value, true);
   } finally {
     busy = false;
   }
@@ -301,29 +518,30 @@ async function openWorkspaceMarkdown(path: string): Promise<void> {
 
 async function handleWorkspaceTreeEvent(event: WorkspaceTreeEvent): Promise<void> {
   if (event.kind === "rename" && event.oldPath) {
-    try {
-      const previousPath = currentPath;
-      const relocatedPath = await relocateDocumentPath(
-        currentDocumentId,
-        event.oldPath,
-        event.path,
-      );
-      if (!relocatedPath || !previousPath) return;
-      await unwatchDocument(currentDocumentId);
-      currentPath = relocatedPath;
-      if (editorView.value) {
-        setEditorDocumentContext(editorView.value, currentDocumentId, relocatedPath);
+    for (const tab of ui.documentTabs) {
+      if (!tab.path || (
+        tab.path !== normalizeDocumentPath(event.oldPath) &&
+        !tab.path.startsWith(`${normalizeDocumentPath(event.oldPath)}/`)
+      )) continue;
+      try {
+        const relocatedPath = await relocateDocumentPath(
+          tab.documentId,
+          event.oldPath,
+          event.path,
+        );
+        if (!relocatedPath) continue;
+        await unwatchDocument(tab.documentId);
+        sessionManager?.relocate(tab.id, relocatedPath);
+        await watchDocument(tab.documentId, relocatedPath);
+      } catch (error) {
+        console.error("Failed to follow renamed workspace document", error);
+        sessionManager?.markConflictByDocumentId(tab.documentId);
+        ui.statusText = "文件重命名同步失败";
       }
-      ui.activeTitle = fileNameFromPath(relocatedPath);
-      ui.selectedTreePath = relocatedPath;
-      await watchDocument(currentDocumentId, relocatedPath);
-    } catch (error) {
-      console.error("Failed to follow renamed workspace document", error);
-      ui.hasExternalChange = true;
-      ui.statusText = "文件重命名同步失败";
     }
-  } else if (event.kind === "remove" && event.path === currentPath) {
-    ui.hasExternalChange = true;
+    syncActiveSession();
+  } else if (event.kind === "remove") {
+    sessionManager?.markDeleted(event.path);
     ui.statusText = "当前文件已被删除";
   }
 }
@@ -336,8 +554,13 @@ async function reloadFile(): Promise<void> {
 
   try {
     busy = true;
-    const metadata = await openMarkdownPath(currentPath, currentDocumentId);
-    await loadOpenedDocument(metadata);
+    const reloadPath = currentPath;
+    const activeTabId = sessionManager?.activeTabId();
+    if (activeTabId) await sessionManager?.close(activeTabId, "discard");
+    const metadata = await openMarkdownPath(reloadPath);
+    if (await loadOpenedDocument(metadata)) {
+      await watchDocument(metadata.documentId, metadata.path);
+    }
   } catch (error) {
     console.error("Failed to reload document", error);
     ui.statusText = "重新载入失败";
@@ -346,102 +569,171 @@ async function reloadFile(): Promise<void> {
   }
 }
 
-async function loadOpenedDocument(metadata: OpenDocumentMetadata): Promise<void> {
+async function loadOpenedDocument(metadata: OpenDocumentMetadata): Promise<boolean> {
+  const existing = ui.documentTabs.find(
+    (tab) => tab.path === normalizeDocumentPath(metadata.path),
+  );
+  if (existing) {
+    await closeDocument(metadata.documentId);
+    activateTab(existing.id);
+    return false;
+  }
+
   ui.statusText = "准备载入";
-  await documentSync?.dispose();
-  documentSync = undefined;
-  editorView.value?.destroy();
-  editorView.value = createView("", false, metadata.path, metadata.documentId, true);
-
-  currentDocumentId = metadata.documentId;
-  currentPath = metadata.path;
-  ui.activeTitle = fileNameFromPath(metadata.path);
-  ui.activeEncoding = metadata.encoding;
-  ui.isDirty = false;
-  ui.hasExternalChange = false;
-  ui.outlineItems = [];
-  ui.activeOutlineId = null;
-
-  documentSync = await createDocumentSync({
+  const tabId = crypto.randomUUID();
+  const sync = await createDocumentSync({
     documentId: metadata.documentId,
     initialText: "",
     initializeDocument: false,
     initialRevision: metadata.revision,
     onSyncStateChange: reportSyncState,
   });
+  sessionManager?.add({
+    tab: {
+      id: tabId,
+      documentId: metadata.documentId,
+      title: fileNameFromPath(metadata.path),
+      path: metadata.path,
+      encoding: metadata.encoding,
+      dirty: false,
+      externalConflict: false,
+      loading: "streaming",
+    },
+    document: "",
+    editable: false,
+    deferTyporaGeometry: true,
+    themeId: ui.themeId,
+    editorMode: ui.editorMode,
+    sync,
+  });
+  syncActiveSession();
 
   await streamDocumentChunks(metadata, (chunk) => {
-    if (!editorView.value) throw new Error("Editor was destroyed during file loading");
-    appendDocumentChunk(editorView.value, chunk.text);
+    sessionManager?.appendChunk(tabId, chunk.text);
     const percent = metadata.chars === 0 ? 100 : Math.round((chunk.toChar / metadata.chars) * 100);
     ui.statusText = `正在载入 ${percent}%`;
   });
 
-  if (editorView.value) {
-    enableDeferredEditorGeometry(editorView.value);
-    setEditorEditable(editorView.value, true);
-    editorView.value.focus();
-  }
+  sessionManager?.finishLoading(tabId, ui.editorMode);
+  if (sessionManager?.activeTabId() === tabId) editorView.value?.focus();
   ui.statusText = `已载入 · ${formatBytes(metadata.bytes)}`;
+  return true;
 }
 
 async function saveFile(): Promise<void> {
-  if (busy) return;
+  const session = sessionManager?.activeSession();
+  if (!session || busy) return;
+  await saveSession(session, false);
+}
+
+async function saveFileAs(): Promise<void> {
+  const session = sessionManager?.activeSession();
+  if (!session || busy) return;
+  await saveSession(session, true);
+}
+
+async function saveSession(session: DocumentSession, saveAs: boolean): Promise<boolean> {
+  if (busy) return false;
   if (!isDesktopRuntime()) {
     ui.statusText = "文件操作仅在桌面端可用";
-    return;
+    return false;
   }
 
   try {
     if (
-      ui.hasExternalChange &&
+      session.tab.externalConflict &&
       !window.confirm("文件已被其他程序修改。继续保存将覆盖外部更改，是否继续？")
     ) {
-      return;
+      return false;
     }
     busy = true;
     ui.statusText = "正在保存";
-    await documentSync?.flush();
-    const path = await chooseMarkdownSavePath(currentPath);
+    await session.sync?.flush();
+    const path = await chooseMarkdownSavePath(saveAs ? undefined : session.tab.path ?? undefined);
     if (!path) {
       ui.statusText = "已取消保存";
-      return;
+      return false;
     }
-    const shouldStartWatching = !currentPath;
-    await saveDocument(currentDocumentId, path);
-    if (shouldStartWatching) await watchDocument(currentDocumentId, path);
-    currentPath = path;
-    if (editorView.value) {
-      setEditorDocumentContext(editorView.value, currentDocumentId, path);
+    const oldPath = session.tab.path;
+    await saveDocument(session.tab.documentId, path);
+    if (oldPath !== path) {
+      if (oldPath) await unwatchDocument(session.tab.documentId);
+      await watchDocument(session.tab.documentId, path);
     }
-    ui.activeTitle = fileNameFromPath(path);
-    ui.activeEncoding = "UTF-8";
-    ui.isDirty = false;
-    ui.hasExternalChange = false;
+    sessionManager?.markSaved(session.tab.id, path, "UTF-8");
+    syncActiveSession();
     ui.statusText = "已保存";
+    return true;
   } catch (error) {
     console.error("Failed to save document", error);
     ui.statusText = "保存失败";
+    return false;
   } finally {
     busy = false;
   }
 }
 
+async function closeTab(tabId: string): Promise<void> {
+  const session = sessionManager?.session(tabId);
+  if (!session) return;
+  let decision: "save" | "discard" | "cancel" | undefined;
+  if (session.tab.dirty) {
+    if (window.confirm(`保存对“${session.tab.title}”的更改吗？`)) {
+      decision = "save";
+    } else if (window.confirm("不保存并关闭该标签？")) {
+      decision = "discard";
+    } else {
+      decision = "cancel";
+    }
+  }
+  const result = await sessionManager?.close(tabId, decision);
+  syncActiveSession();
+  if (result === "closed" && ui.documentTabs.length === 0) await newFile();
+}
+
 function handleExternalChange(change: ExternalDocumentChange): void {
-  if (change.documentId !== currentDocumentId) return;
-  ui.hasExternalChange = true;
-  ui.statusText = "文件已在外部修改";
+  if (sessionManager?.markConflictByDocumentId(change.documentId)) {
+    ui.statusText = "文件已在外部修改";
+  }
 }
 
 function handleGlobalShortcut(event: KeyboardEvent): void {
-  if (event.isComposing || (!event.metaKey && !event.ctrlKey)) return;
-  if (event.key.toLowerCase() === "s") {
-    event.preventDefault();
-    void saveFile();
-  } else if (event.key.toLowerCase() === "o") {
-    event.preventDefault();
-    void openFile();
-  }
+  if (event.defaultPrevented) return;
+  const command = commandFromKeyboardEvent(event);
+  if (!command) return;
+  event.preventDefault();
+  void appCommands.execute(command);
+}
+
+function registerCommands(): void {
+  commandDisposers.push(
+    appCommands.register("file.new", newFile),
+    appCommands.register("file.open", openFile),
+    appCommands.register("file.save", saveFile),
+    appCommands.register("file.saveAs", saveFileAs),
+    appCommands.register("file.closeTab", async () => {
+      if (ui.activeTabId) await closeTab(ui.activeTabId);
+    }),
+    appCommands.register("edit.undo", () => {
+      if (editorView.value) undo(editorView.value);
+    }),
+    appCommands.register("edit.redo", () => {
+      if (editorView.value) redo(editorView.value);
+    }),
+    appCommands.register("view.toggleSidebar", ui.toggleSidebar),
+    appCommands.register("view.toggleTheme", ui.toggleTheme),
+    appCommands.register("view.toggleSourceMode", ui.toggleEditorMode),
+    appCommands.register("app.openSettings", ui.openSettings),
+  );
+}
+
+async function listenForNativeCommands(): Promise<Unlisten> {
+  if (!isDesktopRuntime()) return () => undefined;
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<{ id: string }>("app-command", (event) => {
+    const id = event.payload.id as AppCommandId;
+    if (APP_COMMANDS.some((command) => command.id === id)) void appCommands.execute(id);
+  });
 }
 
 function formatBytes(bytes: number): string {
@@ -450,31 +742,184 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 }
 
+function installScrollTestHarness(): void {
+  if (!import.meta.env.DEV || !sessionManager || !editorView.value) return;
+  const manager = sessionManager;
+  const view = editorView.value;
+  window.__ZPHYR_TRANSACTION_AUDIT__ = { transactions: 0 };
+  window.__ZPHYR_SCROLL_TEST__ = {
+    async loadGenerated(bytes) {
+      const documentId = crypto.randomUUID();
+      const tabId = crypto.randomUUID();
+      const sync = await createDocumentSync({
+        documentId,
+        initialText: "",
+        onSyncStateChange: reportSyncState,
+      });
+      manager.add({
+        tab: {
+          id: tabId,
+          documentId,
+          title: `scroll-${Math.round(bytes / 1024 / 1024)}MiB.md`,
+          path: null,
+          encoding: "UTF-8",
+          dirty: false,
+          externalConflict: false,
+          loading: "streaming",
+        },
+        document: "",
+        editable: false,
+        deferTyporaGeometry: true,
+        themeId: ui.themeId,
+        editorMode: "typora",
+        sync,
+      });
+      const block = [
+        "## Stable mixed block",
+        "",
+        "English text and **bold Markdown** with a [link](https://example.com).",
+        "",
+        "| column | value |",
+        "| --- | ---: |",
+        "| stable | 42 |",
+        "",
+        "$$",
+        "E = mc^2",
+        "$$",
+        "",
+        "```mermaid",
+        "graph LR; A[Pending] --> B[Final]",
+        "```",
+        "",
+        "<div>stable HTML preview</div>",
+        "",
+        "![delayed image](https://example.invalid/zphyr-delayed.png)",
+        "",
+        `${"incremental markdown text ".repeat(1000)}`,
+        "",
+      ].join("\n");
+      const chunkTarget = 256 * 1024;
+      let loaded = 0;
+      while (loaded < bytes) {
+        let chunk = "";
+        while (chunk.length < chunkTarget && loaded + chunk.length < bytes) chunk += block;
+        chunk = chunk.slice(0, Math.min(chunk.length, bytes - loaded));
+        manager.appendChunk(tabId, chunk);
+        loaded += chunk.length;
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      }
+      manager.finishLoading(tabId, "typora");
+      manager.restorePosition(tabId, 0, 0, 0);
+      window.__ZZYPHYR_PERFORMANCE__?.clear();
+      window.__ZPHYR_TRANSACTION_AUDIT__!.transactions = 0;
+      return view.state.doc.length;
+    },
+    resetTransactions() {
+      window.__ZPHYR_TRANSACTION_AUDIT__!.transactions = 0;
+    },
+    snapshot() {
+      const from = view.visibleRanges[0]?.from ?? view.viewport.from;
+      return {
+        from,
+        top: view.coordsAtPos(from)?.top ?? null,
+        transactions: window.__ZPHYR_TRANSACTION_AUDIT__!.transactions,
+      };
+    },
+    anchorTop(position) {
+      return view.coordsAtPos(Math.min(position, view.state.doc.length))?.top ?? null;
+    },
+    async typeSamples(count) {
+      for (let index = 0; index < count; index += 1) {
+        const position = Math.min(view.state.doc.length, view.viewport.from + index);
+        view.dispatch({ changes: { from: position, insert: "x" }, userEvent: "input.type" });
+        await Promise.resolve();
+      }
+    },
+    async toggleTheme() {
+      await appCommands.execute("view.toggleTheme");
+    },
+  };
+}
+
 onMounted(async () => {
+  if (!host.value) return;
+  editorView.value = createEditor({
+    parent: host.value,
+    document: "",
+    themeId: ui.themeId,
+    editorMode: "source",
+  });
+  sessionManager = new DocumentSessionManager(editorView.value, {
+    onTabsChange(tabs, activeTabId) {
+      ui.setDocumentTabs(tabs, activeTabId);
+      syncActiveSession();
+      scheduleSessionPersistence();
+    },
+    onOutlineChange(snapshot) {
+      ui.outlineItems = snapshot.items;
+      ui.activeOutlineId = snapshot.activeId;
+    },
+    onSave: (session) => saveSession(session, false),
+    onCloseDocument: async (documentId) => {
+      if (isDesktopRuntime()) await closeDocument(documentId);
+    },
+  });
+  registerCommands();
   window.addEventListener("keydown", handleGlobalShortcut);
   window.addEventListener("zphyr-asset-error", handleAssetError);
   unlistenExternalChanges = await listenForExternalDocumentChanges(handleExternalChange);
-  await initializeWelcome();
+  unlistenNativeCommands = await listenForNativeCommands();
+  const restored = await restoreLastSession().catch((error) => {
+    console.error("Failed to restore app session", error);
+    return false;
+  });
+  if (!restored) await initializeWelcome();
+  installScrollTestHarness();
   const requestedFile = new URLSearchParams(window.location.search).get("openFile");
   if (requestedFile) await openWorkspaceMarkdown(requestedFile);
 });
 
 onBeforeUnmount(() => {
+  isShuttingDown = true;
+  if (sessionPersistenceTimer) {
+    window.clearTimeout(sessionPersistenceTimer);
+    sessionPersistenceTimer = 0;
+  }
   window.removeEventListener("keydown", handleGlobalShortcut);
   window.removeEventListener("zphyr-asset-error", handleAssetError);
   unlistenExternalChanges?.();
   unlistenExternalChanges = undefined;
-  if (currentPath && isDesktopRuntime()) void unwatchDocument(currentDocumentId);
-  void documentSync?.dispose();
+  unlistenNativeCommands?.();
+  unlistenNativeCommands = undefined;
+  for (const dispose of commandDisposers.splice(0)) dispose();
+  if (sessionManager && isDesktopRuntime() && ui.restoreLastSession) {
+    const manager = sessionManager;
+    void queueSessionPersistence()
+      .catch((error) => console.error("Failed to persist app session", error))
+      .finally(() => void manager.dispose(false));
+  } else {
+    void sessionManager?.dispose(false);
+  }
   documentSync = undefined;
+  sessionManager = undefined;
   editorView.value?.destroy();
   editorView.value = undefined;
+  delete window.__ZPHYR_SCROLL_TEST__;
+  delete window.__ZPHYR_TRANSACTION_AUDIT__;
   if (resizeFrame) window.cancelAnimationFrame(resizeFrame);
   for (const timer of scrollActivityTimers.values()) window.clearTimeout(timer);
   scrollActivityTimers.clear();
 });
 
-defineExpose({ openFile, reloadFile, saveFile });
+defineExpose({
+  openFile,
+  reloadFile,
+  saveFile,
+  saveFileAs,
+  newFile,
+  activateTab,
+  closeTab,
+});
 </script>
 
 <template>

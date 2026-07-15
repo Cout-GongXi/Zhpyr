@@ -47,6 +47,7 @@ pub struct OpenDocument {
     pub chars: usize,
     pub lines: usize,
     pub revision: u64,
+    pub disk_hash: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -155,6 +156,7 @@ impl DocumentManager {
             chars: rope.len_chars(),
             lines: rope.len_lines(),
             revision: 0,
+            disk_hash: disk_hash.to_hex().to_string(),
         };
 
         let mut sessions = self.sessions.lock().map_err(|_| DocumentError::Poisoned)?;
@@ -347,6 +349,73 @@ impl DocumentManager {
         let mut watchers = self.watchers.lock().map_err(|_| DocumentError::Poisoned)?;
         watchers.remove(document_id);
         Ok(())
+    }
+
+    pub fn close(&self, document_id: &str) -> Result<(), DocumentError> {
+        self.unwatch(document_id)?;
+        let mut sessions = self.sessions.lock().map_err(|_| DocumentError::Poisoned)?;
+        sessions
+            .remove(document_id)
+            .ok_or_else(|| DocumentError::NotFound(document_id.to_owned()))?;
+        Ok(())
+    }
+
+    pub(crate) fn write_draft(
+        &self,
+        document_id: &str,
+        path: impl AsRef<Path>,
+    ) -> Result<(), DocumentError> {
+        let rope = {
+            let sessions = self.sessions.lock().map_err(|_| DocumentError::Poisoned)?;
+            sessions
+                .get(document_id)
+                .ok_or_else(|| DocumentError::NotFound(document_id.to_owned()))?
+                .rope
+                .clone()
+        };
+        write_rope_atomic(&rope, path.as_ref())
+    }
+
+    pub(crate) fn restore_draft(
+        &self,
+        document_id: String,
+        path: impl AsRef<Path>,
+        original_path: Option<&Path>,
+    ) -> Result<DocumentSnapshot, DocumentError> {
+        let mut reader = BufReader::new(File::open(path)?);
+        let rope = Rope::from_reader(&mut reader)?;
+        let snapshot = DocumentSnapshot {
+            revision: 0,
+            chars: rope.len_chars(),
+            lines: rope.len_lines(),
+        };
+        let restored_path = original_path.and_then(|path| path.canonicalize().ok());
+        let disk_hash = restored_path
+            .as_deref()
+            .and_then(|path| hash_file(path).ok());
+        self.sessions
+            .lock()
+            .map_err(|_| DocumentError::Poisoned)?
+            .insert(
+                document_id,
+                DocumentSession {
+                    rope,
+                    revision: 0,
+                    path: restored_path,
+                    encoding: encoding_rs::UTF_8,
+                    disk_hash,
+                    last_external_hash: None,
+                },
+            );
+        Ok(snapshot)
+    }
+
+    pub(crate) fn disk_hash(&self, document_id: &str) -> Result<Option<String>, DocumentError> {
+        let sessions = self.sessions.lock().map_err(|_| DocumentError::Poisoned)?;
+        let session = sessions
+            .get(document_id)
+            .ok_or_else(|| DocumentError::NotFound(document_id.to_owned()))?;
+        Ok(session.disk_hash.map(|hash| hash.to_hex().to_string()))
     }
 
     pub fn apply_edits(
@@ -616,6 +685,20 @@ fn replace_file(temporary: NamedTempFile, target: &Path) -> Result<(), DocumentE
         .map_err(|error| DocumentError::Persist(error.error.to_string()))
 }
 
+fn write_rope_atomic(rope: &Rope, path: &Path) -> Result<(), DocumentError> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let mut temporary = NamedTempFile::new_in(parent)?;
+    {
+        let mut writer = BufWriter::new(temporary.as_file_mut());
+        rope.write_to(&mut writer)?;
+        writer.flush()?;
+    }
+    temporary.as_file().sync_all()?;
+    replace_file(temporary, path)?;
+    sync_parent_directory(parent)
+}
+
 #[cfg(windows)]
 fn backup_path(target: &Path) -> PathBuf {
     let mut backup = target.as_os_str().to_owned();
@@ -702,6 +785,29 @@ mod tests {
         assert_eq!(first.text, "标题😀");
         assert_eq!(second.text, "\n第二行");
         assert!(second.done);
+    }
+
+    #[test]
+    fn writes_and_restores_an_atomic_draft_then_closes_the_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let draft = directory.path().join("drafts").join("draft.md");
+        let manager = DocumentManager::default();
+        manager
+            .initialize("source".into(), "草稿😀".into())
+            .unwrap();
+        manager.write_draft("source", &draft).unwrap();
+        manager
+            .restore_draft("restored".into(), &draft, None)
+            .unwrap();
+        assert_eq!(
+            manager.read_chunk("restored", 0, 100).unwrap().text,
+            "草稿😀"
+        );
+        manager.close("source").unwrap();
+        assert!(matches!(
+            manager.snapshot("source"),
+            Err(DocumentError::NotFound(_))
+        ));
     }
 
     #[test]

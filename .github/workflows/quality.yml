@@ -24,6 +24,8 @@ jobs:
         run: npm run typecheck
       - name: Unit tests
         run: npm run test:run
+      - name: Chromium scroll regression
+        run: npm run test:scroll
       - name: Production build
         run: npm run build
       - name: Rust tests

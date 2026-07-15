@@ -1,10 +1,13 @@
 mod asset;
 mod document;
+mod session;
 mod workspace;
 
 use asset::{AssetMutation, AssetService};
 use document::{DocumentChunk, DocumentManager, DocumentSnapshot, OpenDocument, TextEdit};
-use tauri::Manager;
+use session::SessionStore;
+use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::{Emitter, Manager};
 use workspace::{WorkspaceNode, WorkspaceRoot, WorkspaceService};
 
 #[tauri::command]
@@ -285,6 +288,101 @@ fn unwatch_document(
 }
 
 #[tauri::command]
+fn close_document(
+    document_id: String,
+    documents: tauri::State<'_, DocumentManager>,
+) -> Result<(), String> {
+    documents
+        .close(&document_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn save_app_session(
+    session: serde_json::Value,
+    app: tauri::AppHandle,
+    sessions: tauri::State<'_, SessionStore>,
+) -> Result<(), String> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    sessions
+        .save_metadata(&app_data, &session)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn load_app_session(
+    app: tauri::AppHandle,
+    sessions: tauri::State<'_, SessionStore>,
+) -> Result<Option<serde_json::Value>, String> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    sessions
+        .load_metadata(&app_data)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn save_document_draft(
+    document_id: String,
+    draft_id: String,
+    app: tauri::AppHandle,
+    sessions: tauri::State<'_, SessionStore>,
+    documents: tauri::State<'_, DocumentManager>,
+) -> Result<Option<String>, String> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    sessions
+        .save_draft(&app_data, &draft_id, &document_id, &documents)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn restore_document_draft(
+    document_id: String,
+    draft_id: String,
+    path: Option<String>,
+    app: tauri::AppHandle,
+    sessions: tauri::State<'_, SessionStore>,
+    documents: tauri::State<'_, DocumentManager>,
+) -> Result<DocumentSnapshot, String> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    sessions
+        .restore_draft(
+            &app_data,
+            &draft_id,
+            document_id,
+            path.as_deref().map(std::path::Path::new),
+            &documents,
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn delete_document_draft(
+    draft_id: String,
+    app: tauri::AppHandle,
+    sessions: tauri::State<'_, SessionStore>,
+) -> Result<(), String> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    sessions
+        .delete_draft(&app_data, &draft_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn initialize_document(
     document_id: String,
     content: String,
@@ -346,7 +444,60 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(AssetService::default())
         .manage(DocumentManager::default())
+        .manage(SessionStore)
         .manage(WorkspaceService::default())
+        .setup(|app| {
+            let new_file = MenuItemBuilder::with_id("file.new", "新建")
+                .accelerator("CmdOrCtrl+N")
+                .build(app)?;
+            let open = MenuItemBuilder::with_id("file.open", "打开…")
+                .accelerator("CmdOrCtrl+O")
+                .build(app)?;
+            let save = MenuItemBuilder::with_id("file.save", "保存")
+                .accelerator("CmdOrCtrl+S")
+                .build(app)?;
+            let save_as = MenuItemBuilder::with_id("file.saveAs", "另存为…")
+                .accelerator("CmdOrCtrl+Shift+S")
+                .build(app)?;
+            let close_tab = MenuItemBuilder::with_id("file.closeTab", "关闭标签")
+                .accelerator("CmdOrCtrl+W")
+                .build(app)?;
+            let undo = MenuItemBuilder::with_id("edit.undo", "撤销")
+                .accelerator("CmdOrCtrl+Z")
+                .build(app)?;
+            let redo = MenuItemBuilder::with_id("edit.redo", "重做")
+                .accelerator("CmdOrCtrl+Shift+Z")
+                .build(app)?;
+            let sidebar = MenuItemBuilder::with_id("view.toggleSidebar", "切换侧栏").build(app)?;
+            let theme = MenuItemBuilder::with_id("view.toggleTheme", "切换主题").build(app)?;
+            let source =
+                MenuItemBuilder::with_id("view.toggleSourceMode", "切换源码模式").build(app)?;
+            let settings = MenuItemBuilder::with_id("app.openSettings", "设置…")
+                .accelerator("CmdOrCtrl+,")
+                .build(app)?;
+
+            let file_menu = SubmenuBuilder::new(app, "文件")
+                .items(&[&new_file, &open, &save, &save_as, &close_tab])
+                .build()?;
+            let edit_menu = SubmenuBuilder::new(app, "编辑")
+                .items(&[&undo, &redo])
+                .build()?;
+            let view_menu = SubmenuBuilder::new(app, "视图")
+                .items(&[&sidebar, &theme, &source])
+                .build()?;
+            let app_menu = SubmenuBuilder::new(app, "Zphyr").item(&settings).build()?;
+            let menu = MenuBuilder::new(app)
+                .items(&[&app_menu, &file_menu, &edit_menu, &view_menu])
+                .build()?;
+            app.set_menu(menu)?;
+            Ok(())
+        })
+        .on_menu_event(|app, event| {
+            let _ = app.emit(
+                "app-command",
+                serde_json::json!({ "id": event.id().0.clone() }),
+            );
+        })
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 window
@@ -380,6 +531,12 @@ pub fn run() {
             read_document_asset_metadata,
             watch_document,
             unwatch_document,
+            close_document,
+            save_app_session,
+            load_app_session,
+            save_document_draft,
+            restore_document_draft,
+            delete_document_draft,
             initialize_document,
             apply_text_edits,
             get_document_snapshot,

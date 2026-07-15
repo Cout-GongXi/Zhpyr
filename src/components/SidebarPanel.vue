@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, shallowRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from "vue";
 import type { OutlineItem } from "../editor/typora-mode/outline";
 import { useUiStore } from "../stores/ui";
 import {
@@ -40,6 +40,7 @@ const loadingDirectories = new Set<string>();
 const pendingRefreshDirectories = new Set<string>();
 let unlistenWorkspace: UnlistenWorkspace | undefined;
 let refreshTimer = 0;
+let registeredWorkspaceRoot: string | null = null;
 
 const visibleWorkspaceNodes = computed<VisibleWorkspaceNode[]>(() => {
   const rows: VisibleWorkspaceNode[] = [];
@@ -69,6 +70,7 @@ async function selectWorkspace(): Promise<void> {
       ui.statusText = "工作目录仅在桌面端可用";
       return;
     }
+    registeredWorkspaceRoot = root.path;
     ui.workspaceRoot = root.path;
     ui.selectedTreePath = null;
     ui.expandedDirectories = [];
@@ -247,10 +249,37 @@ onMounted(async () => {
   const requestedRoot = new URLSearchParams(window.location.search).get("workspaceRoot");
   if (requestedRoot) {
     const root = await setWorkspaceRoot(requestedRoot);
+    registeredWorkspaceRoot = root.path;
     ui.workspaceRoot = root.path;
   }
   if (ui.workspaceRoot) await loadDirectory(ui.workspaceRoot, true);
 });
+
+watch(
+  () => ui.workspaceRoot,
+  async (root, previousRoot) => {
+    if (!root) {
+      registeredWorkspaceRoot = null;
+      treeChildren.value = {};
+      ui.expandedDirectories = [];
+      return;
+    }
+    if (root === previousRoot) return;
+    try {
+      const restored = root === registeredWorkspaceRoot
+        ? { path: root }
+        : await setWorkspaceRoot(root);
+      registeredWorkspaceRoot = restored.path;
+      if (restored.path !== ui.workspaceRoot) ui.workspaceRoot = restored.path;
+      treeChildren.value = {};
+      ui.expandedDirectories = [];
+      await loadDirectory(restored.path, true);
+    } catch (error) {
+      console.error("Failed to restore workspace", error);
+      ui.statusText = "工作目录恢复失败";
+    }
+  },
+);
 
 onBeforeUnmount(() => {
   unlistenWorkspace?.();

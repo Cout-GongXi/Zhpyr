@@ -8,6 +8,7 @@ export interface OpenDocumentMetadata {
   chars: number;
   lines: number;
   revision: number;
+  diskHash: string;
 }
 
 export interface DocumentChunk {
@@ -103,6 +104,11 @@ export async function watchDocument(documentId: string, path: string): Promise<v
 export async function unwatchDocument(documentId: string): Promise<void> {
   const invoke = await resolveRequiredInvoke();
   await invoke("unwatch_document", { documentId });
+}
+
+export async function closeDocument(documentId: string): Promise<void> {
+  const invoke = await resolveRequiredInvoke();
+  await invoke("close_document", { documentId });
 }
 
 export async function relocateDocumentPath(

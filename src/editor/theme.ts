@@ -25,7 +25,7 @@ const semanticEditorThemeSpec = {
   ".cm-scroller": {
     overflow: "auto",
     fontFamily:
-      'ui-serif, Charter, "Bitstream Charter", "Noto Serif SC", "Songti SC", serif',
+      'var(--editor-font, ui-serif, Charter, "Bitstream Charter", "Noto Serif SC", "Songti SC", serif)',
     fontSize: "17px",
     lineHeight: "1.82",
   },

@@ -1,24 +1,31 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watchEffect } from "vue";
 import EditorPane from "./components/EditorPane.vue";
+import DocumentTabBar from "./components/DocumentTabBar.vue";
+import SettingsPanel from "./components/SettingsPanel.vue";
 import { useUiStore } from "./stores/ui";
 import { applyDocumentTheme } from "./theme";
 import {
   INPUT_DIALOG_EVENT,
   type InputDialogEventDetail,
 } from "./ui/input-dialog";
+import { appCommands } from "./commands/registry";
 
 const ui = useUiStore();
 const inputDialog = ref<InputDialogEventDetail | null>(null);
 const inputValue = ref("");
 const inputElement = useTemplateRef<HTMLInputElement>("inputElement");
+const editorPane = useTemplateRef<InstanceType<typeof EditorPane>>("editorPane");
 const currentWindow = window.__TAURI_INTERNALS__
   ? import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
       getCurrentWindow(),
     )
   : null;
 
-watchEffect(() => applyDocumentTheme(ui.themeId));
+watchEffect(() => {
+  applyDocumentTheme(ui.themeId);
+  document.documentElement.dataset.editorFont = ui.fontFamily;
+});
 
 function isInteractiveTitlebarTarget(target: EventTarget | null): boolean {
   return (
@@ -96,7 +103,7 @@ onBeforeUnmount(() => {
           :title="ui.sidebarVisible ? '收起侧栏' : '显示侧栏'"
           :aria-label="ui.sidebarVisible ? '收起侧栏' : '显示侧栏'"
           :aria-pressed="ui.sidebarVisible"
-          @click="ui.toggleSidebar"
+          @click="appCommands.execute('view.toggleSidebar')"
         >
           <span class="titlebar__sidebar-icon" aria-hidden="true"></span>
         </button>
@@ -106,7 +113,7 @@ onBeforeUnmount(() => {
           :title="ui.editorMode === 'typora' ? '切换到源码模式' : '切换到所见即所得模式'"
           :aria-label="ui.editorMode === 'typora' ? '切换到源码模式' : '切换到所见即所得模式'"
           :aria-pressed="ui.editorMode === 'source'"
-          @click="ui.toggleEditorMode"
+          @click="appCommands.execute('view.toggleSourceMode')"
         >
           <span class="titlebar__source-icon" aria-hidden="true">&lt;/&gt;</span>
         </button>
@@ -115,13 +122,30 @@ onBeforeUnmount(() => {
           class="titlebar__icon-button"
           :title="ui.themeId === 'dark' ? '切换到白天模式' : '切换到暗黑模式'"
           :aria-label="ui.themeId === 'dark' ? '切换到白天模式' : '切换到暗黑模式'"
-          @click="ui.toggleTheme"
+          @click="appCommands.execute('view.toggleTheme')"
         >
           <span aria-hidden="true">{{ ui.themeId === "dark" ? "☀" : "☾" }}</span>
         </button>
+        <button
+          type="button"
+          class="titlebar__icon-button"
+          title="设置"
+          aria-label="设置"
+          @click="appCommands.execute('app.openSettings')"
+        >
+          <span aria-hidden="true">⚙</span>
+        </button>
       </div>
     </header>
-    <EditorPane />
+    <DocumentTabBar
+      :tabs="ui.documentTabs"
+      :active-tab-id="ui.activeTabId"
+      @select="editorPane?.activateTab"
+      @close="editorPane?.closeTab"
+      @create="appCommands.execute('file.new')"
+    />
+    <EditorPane ref="editorPane" />
+    <SettingsPanel v-if="ui.settingsVisible" />
     <div
       v-if="inputDialog"
       class="app-dialog-backdrop"

@@ -1,0 +1,130 @@
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import process from "node:process";
+import { chromium } from "playwright-core";
+
+const host = "127.0.0.1";
+const port = 1420;
+const url = `http://${host}:${port}`;
+const sizes = (process.env.ZPHYR_SCROLL_SIZES ?? "1,20")
+  .split(",")
+  .map(Number)
+  .filter((value) => Number.isFinite(value) && value > 0);
+const chromePath = process.env.CHROME_PATH || [
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium",
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+].find(existsSync);
+
+if (!chromePath) throw new Error("A Chromium-compatible browser was not found. Set CHROME_PATH.");
+
+const server = spawn("npm", ["run", "dev", "--", "--host", host], {
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let serverOutput = "";
+server.stdout.on("data", (chunk) => { serverOutput += chunk; });
+server.stderr.on("data", (chunk) => { serverOutput += chunk; });
+
+const browser = await chromium.launch({ executablePath: chromePath, headless: true });
+try {
+  await waitForServer();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error));
+
+  for (const size of sizes) {
+    await page.goto(url, { waitUntil: "networkidle" });
+    await page.waitForFunction(() => Boolean(window.__ZPHYR_SCROLL_TEST__));
+    const expectedBytes = size * 1024 * 1024;
+    const loaded = await page.evaluate(
+      (bytes) => window.__ZPHYR_SCROLL_TEST__.loadGenerated(bytes),
+      expectedBytes,
+    );
+    assert(loaded >= expectedBytes, `${size} MiB fixture was truncated`);
+    await page.waitForTimeout(500);
+
+    await exerciseDirection(page, 920, 10, "down");
+    await exerciseDirection(page, -920, 10, "up");
+
+    await page.evaluate(() => window.__ZPHYR_SCROLL_TEST__.toggleTheme());
+    await page.setViewportSize({ width: 1088, height: 820 });
+    await page.waitForTimeout(700);
+    await exerciseDirection(page, 5200, 4, "down after theme/width change");
+
+    await page.evaluate(() => {
+      window.__ZZYPHYR_PERFORMANCE__?.clear();
+      return window.__ZPHYR_SCROLL_TEST__.typeSamples(24);
+    });
+    await page.waitForTimeout(100);
+    const summary = await page.evaluate(() => window.__ZZYPHYR_PERFORMANCE__?.summary());
+    assert(summary && summary.count > 0, `${size} MiB fixture produced no incremental samples`);
+    assert(
+      summary.p95Ms <= 32,
+      `${size} MiB incremental P95 ${summary.p95Ms.toFixed(2)}ms exceeds 32ms`,
+    );
+    console.log(
+      `${size} MiB passed: ${loaded} chars, incremental P95 ${summary.p95Ms.toFixed(2)}ms`,
+    );
+  }
+
+  if (pageErrors.length) throw pageErrors[0];
+} finally {
+  await browser.close();
+  server.kill("SIGTERM");
+}
+
+async function exerciseDirection(page, deltaY, iterations, label) {
+  const scroller = page.locator(".cm-scroller");
+  const box = await scroller.boundingBox();
+  if (!box) throw new Error("CodeMirror scroller was not visible");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.evaluate(() => window.__ZPHYR_SCROLL_TEST__.resetTransactions());
+  const positions = [];
+  for (let index = 0; index < iterations; index += 1) {
+    await page.mouse.wheel(0, deltaY);
+    await page.waitForTimeout(55);
+    positions.push((await page.evaluate(() => window.__ZPHYR_SCROLL_TEST__.snapshot())).from);
+  }
+  for (let index = 1; index < positions.length; index += 1) {
+    const monotonic = deltaY > 0
+      ? positions[index] >= positions[index - 1]
+      : positions[index] <= positions[index - 1];
+    assert(monotonic, `${label} scroll moved the visible document anchor backwards`);
+  }
+
+  const snapshot = await page.evaluate(() => window.__ZPHYR_SCROLL_TEST__.snapshot());
+  const before = await page.evaluate(
+    (position) => window.__ZPHYR_SCROLL_TEST__.anchorTop(position),
+    snapshot.from,
+  );
+  await page.waitForTimeout(900);
+  const after = await page.evaluate(
+    (position) => window.__ZPHYR_SCROLL_TEST__.anchorTop(position),
+    snapshot.from,
+  );
+  if (before !== null && after !== null) {
+    assert(Math.abs(after - before) <= 2, `${label} settled anchor drifted ${Math.abs(after - before)}px`);
+  }
+  const settled = await page.evaluate(() => window.__ZPHYR_SCROLL_TEST__.snapshot());
+  assert(settled.transactions === 0, `${label} scroll dispatched ${settled.transactions} editor transactions`);
+}
+
+async function waitForServer() {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return;
+    } catch {
+      // Vite is still starting.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  throw new Error(`Vite did not start:\n${serverOutput}`);
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}

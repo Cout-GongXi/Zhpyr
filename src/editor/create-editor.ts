@@ -178,6 +178,9 @@ export function createEditorState({
           : editorModeConfiguration(editorMode),
       ),
       EditorView.updateListener.of((update) => {
+        if (import.meta.env.DEV && window.__ZPHYR_TRANSACTION_AUDIT__) {
+          window.__ZPHYR_TRANSACTION_AUDIT__.transactions += update.transactions.length;
+        }
         const isDocumentLoad = update.transactions.some((transaction) =>
           transaction.annotation(documentLoad),
         );
@@ -241,7 +244,16 @@ export function setEditorMode(view: EditorView, mode: EditorMode): void {
 
 export function enableDeferredEditorGeometry(view: EditorView): void {
   if (!deferredTyporaGeometry.has(view)) return;
-  setEditorMode(view, view.state.facet(editorModeFacet));
+  enableEditorGeometry(view, view.state.facet(editorModeFacet));
+}
+
+export function enableEditorGeometry(view: EditorView, mode: EditorMode): void {
+  view.dispatch({
+    effects: editorModeCompartment.reconfigure(editorModeConfiguration(mode)),
+    annotations: Transaction.addToHistory.of(false),
+  });
+  deferredTyporaGeometry.delete(view);
+  view.requestMeasure();
 }
 
 export function appendDocumentChunk(view: EditorView, text: string): void {
@@ -256,6 +268,13 @@ export function setEditorEditable(view: EditorView, editable: boolean): void {
   view.dispatch({
     effects: editableCompartment.reconfigure(EditorView.editable.of(editable)),
   });
+}
+
+export function setEditorStateEditable(state: EditorState, editable: boolean): EditorState {
+  return state.update({
+    effects: editableCompartment.reconfigure(EditorView.editable.of(editable)),
+    annotations: Transaction.addToHistory.of(false),
+  }).state;
 }
 
 export function setEditorDocumentContext(
@@ -291,6 +310,13 @@ export function setEditorStateDocumentContext(
 
 export function setEditorStateMode(state: EditorState, mode: EditorMode): EditorState {
   if (state.facet(editorModeFacet) === mode) return state;
+  return state.update({
+    effects: editorModeCompartment.reconfigure(editorModeConfiguration(mode)),
+    annotations: Transaction.addToHistory.of(false),
+  }).state;
+}
+
+export function enableEditorStateGeometry(state: EditorState, mode: EditorMode): EditorState {
   return state.update({
     effects: editorModeCompartment.reconfigure(editorModeConfiguration(mode)),
     annotations: Transaction.addToHistory.of(false),

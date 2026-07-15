@@ -52,11 +52,13 @@ describe("phase five workspace tree", () => {
     }
   });
 
-  it("reuses the streamed document loader and dirty confirmation", () => {
+  it("reuses the streamed multi-tab loader and normalized duplicate-path focus", () => {
     const pane = readSource("src/components/EditorPane.vue");
 
     expect(pane).toContain("openWorkspaceMarkdown");
-    expect(pane).toContain("当前文档尚未保存");
+    expect(pane).toContain("normalizeDocumentPath(path)");
+    expect(pane).toContain("activateTab(existing.id)");
+    expect(pane).toContain("不保存并关闭该标签");
     expect(pane).toContain("streamDocumentChunks");
     expect(pane).toContain("relocateDocumentPath");
   });
