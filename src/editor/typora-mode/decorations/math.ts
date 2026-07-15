@@ -4,7 +4,7 @@ import { editorThemeIdFacet } from "../../theme";
 import type { SourceRange } from "../active-range";
 import { rangeIsActive } from "../active-range";
 import { MathWidget } from "../widgets/math";
-import { editorWidthBucket } from "../widgets/height-cache";
+import { editorWidthBucket, widgetGeometryRegistryFacet } from "../widgets/height-cache";
 import {
   pushReplaceDecoration,
   pushReplacementRange,
@@ -43,6 +43,7 @@ export function collectMathDecorations(
             editorWidthBucket(view),
             node.from,
             node.to,
+            view.state.facet(widgetGeometryRegistryFacet),
           ),
         }).range(node.to),
       );
@@ -69,6 +70,7 @@ export function collectMathDecorations(
         editorWidthBucket(view),
         node.from,
         node.to,
+        view.state.facet(widgetGeometryRegistryFacet),
       ),
     },
   );

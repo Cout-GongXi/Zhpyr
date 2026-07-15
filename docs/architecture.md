@@ -18,7 +18,7 @@ Lezer Markdown 负责增量语法树。Typora Mode 把 Decoration 分成两个�
 
 structural 层由 `StateField<TyporaDecorationState>` 提供，状态同时保存 `display`、`atomic` 和 `replacementRanges`；layout 层由独立 `StateField<DecorationSet>` 提供。点击 replacement 后，selection、forced active range 和两层 Decoration 在同一个 transaction 中更新。selection 更新先比较活动范围签名；composition 期间 StateField 只通过 transaction mapping 更新旧 Decoration。
 
-block Widget 的垂直间距必须使用可测量 padding，不得在 CodeMirror 管理的 widget 或 `.cm-line` 上使用未进入高度图的垂直 margin。图片、公式、表格、HTML 和 Mermaid 的实测高度按 widget 类型、源码、主题、渲染参数、表示形式与编辑区宽度 bucket 保存在有界缓存中；每个 widget 构造时捕获该缓存高度并把它纳入 `eq()`，确保离屏高度图不会重新使用旧 fallback。ResizeObserver 只在 width bucket 改变时 composition-safe 地触发一次重建和测量。异步渲染只有实测高度变化时才发出包含源码 owner range 的非历史 StateEffect，局部重建该结构块并请求 CodeMirror measure，不读取或修正 `scrollTop`。Mermaid pending DOM 从挂载起保留与源码行数对应的稳定 `min-height`，异步 SVG 显隐不改变基础占位。
+block Widget 的垂直间距必须进入 CodeMirror 高度模型，不得在 CodeMirror 管理的 widget 或 `.cm-line` 上使用未建模的垂直 margin。每个文档会话拥有独立 `WidgetGeometryRegistry`；key 包含文档 ID、Widget 类型、源码哈希、主题、编辑区宽度 bucket 和渲染变体，关闭会话时整体释放。图片、公式、表格、HTML 和 Mermaid 构造时从 registry 捕获稳定高度并把它纳入 `eq()`。测量只更新 registry 并调用 CodeMirror measure，不 dispatch transaction，也不重建 Widget。异步 pending/error/final 内容在固定高度、可内部滚动的外层容器内切换，因此滚动期间不会改变块高度。ResizeObserver 仅在 width bucket 变化时 composition-safe 地使对应宽度记录失效并重建结构层；实现不读取或修正 `scrollTop`。
 
 列表、引用和围栏补齐的 Enter 行为只检查当前行，不扫描全文。命令使用 `EditorState.changeByRange`，因此正向/反向选区和多光标不会构造无效 selection；composition 期间命令直接交还给 CodeMirror 与浏览器。
 

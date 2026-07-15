@@ -13,10 +13,12 @@ import {
   runOrDeferWidgetUpdate,
 } from "../composition-guard";
 import {
-  cachedWidgetHeight,
   currentWidgetThemeKey,
   requestWidgetMeasure,
-  widgetHeightKey,
+  stableBlockHeight,
+  widgetGeometryKey,
+  type WidgetGeometryKeyParts,
+  type WidgetGeometryRegistry,
 } from "./height-cache";
 
 export type TableAlignment = "left" | "center" | "right" | null;
@@ -96,12 +98,13 @@ export class TableWidget extends WidgetType {
     readonly themeKey = currentWidgetThemeKey(),
     readonly activeCell: ActiveTableCell | null = null,
     readonly widthBucket = 0,
+    readonly geometryRegistry: WidgetGeometryRegistry | null = null,
   ) {
     super();
-    this.heightEstimate = cachedWidgetHeight(
+    this.heightEstimate = this.geometryRegistry?.estimatedHeight(
       this.heightCacheKey,
       Math.max(92, this.source.split(/\r\n|\n|\r/).length * 34 + 52),
-    );
+    ) ?? Math.max(92, this.source.split(/\r\n|\n|\r/).length * 34 + 52);
   }
 
   eq(other: TableWidget): boolean {
@@ -122,8 +125,9 @@ export class TableWidget extends WidgetType {
     container.className = "cm-md-table-widget";
     container.dataset.tableFrom = String(this.sourceFrom);
     container.dataset.tableTo = String(this.sourceTo);
+    stableBlockHeight(container, this.heightEstimate);
     buildTableDom(view, container, parsed, this.activeCell);
-    requestWidgetMeasure(view, container, this.heightCacheKey, this.ownerRange);
+    requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
     this.requestActiveCellFocus(view, container);
     return container;
   }
@@ -132,7 +136,8 @@ export class TableWidget extends WidgetType {
     if (!dom.classList.contains("cm-md-table-widget")) return false;
     const parsed = parseMarkdownTable(this.source, this.sourceFrom);
     if (!syncTableDom(dom, parsed, this.sourceFrom, this.sourceTo, this.activeCell)) return false;
-    requestWidgetMeasure(view, dom, this.heightCacheKey, this.ownerRange);
+    stableBlockHeight(dom, this.heightEstimate);
+    requestWidgetMeasure(view, dom, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
     this.requestActiveCellFocus(view, dom);
     return true;
   }
@@ -142,11 +147,17 @@ export class TableWidget extends WidgetType {
   }
 
   private get heightCacheKey(): string {
-    return widgetHeightKey("table", this.source, this.themeKey, this.widthBucket);
+    return widgetGeometryKey(this.geometryRegistry, this.geometryParts);
   }
 
-  private get ownerRange(): { from: number; to: number } {
-    return { from: this.sourceFrom, to: this.sourceTo };
+  private get geometryParts(): WidgetGeometryKeyParts {
+    return {
+      kind: "table",
+      source: this.source,
+      theme: this.themeKey,
+      widthBucket: this.widthBucket,
+      variant: this.activeCell ? "editing" : "rendered",
+    };
   }
 
   ignoreEvent(): boolean {

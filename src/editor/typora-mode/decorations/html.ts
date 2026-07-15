@@ -4,7 +4,7 @@ import { editorThemeIdFacet } from "../../theme";
 import type { SourceRange } from "../active-range";
 import { rangeIsActive } from "../active-range";
 import { HtmlBlockWidget } from "../widgets/html";
-import { editorWidthBucket } from "../widgets/height-cache";
+import { editorWidthBucket, widgetGeometryRegistryFacet } from "../widgets/height-cache";
 import {
   pushReplaceDecoration,
   pushReplacementRange,
@@ -46,6 +46,8 @@ export function collectHtmlDecorations(
         node.from,
         view.state.facet(editorThemeIdFacet),
         editorWidthBucket(view),
+        node.to,
+        view.state.facet(widgetGeometryRegistryFacet),
       ),
     },
   );

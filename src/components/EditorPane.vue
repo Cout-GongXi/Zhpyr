@@ -12,6 +12,7 @@ import SidebarPanel from "./SidebarPanel.vue";
 import {
   appendDocumentChunk,
   createEditor,
+  enableDeferredEditorGeometry,
   setEditorDocumentContext,
   setEditorEditable,
   setEditorMode,
@@ -107,6 +108,7 @@ function createView(
   editable = true,
   documentPath?: string,
   documentId = currentDocumentId,
+  deferTyporaGeometry = false,
 ): EditorView | undefined {
   if (!host.value) return;
   return createEditor({
@@ -117,6 +119,7 @@ function createView(
     documentId,
     themeId: ui.themeId,
     editorMode: ui.editorMode,
+    deferTyporaGeometry,
     onOutlineChange(snapshot) {
       ui.outlineItems = snapshot.items;
       ui.activeOutlineId = snapshot.activeId;
@@ -348,7 +351,7 @@ async function loadOpenedDocument(metadata: OpenDocumentMetadata): Promise<void>
   await documentSync?.dispose();
   documentSync = undefined;
   editorView.value?.destroy();
-  editorView.value = createView("", false, metadata.path, metadata.documentId);
+  editorView.value = createView("", false, metadata.path, metadata.documentId, true);
 
   currentDocumentId = metadata.documentId;
   currentPath = metadata.path;
@@ -375,6 +378,7 @@ async function loadOpenedDocument(metadata: OpenDocumentMetadata): Promise<void>
   });
 
   if (editorView.value) {
+    enableDeferredEditorGeometry(editorView.value);
     setEditorEditable(editorView.value, true);
     editorView.value.focus();
   }

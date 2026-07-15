@@ -4,7 +4,7 @@ import { editorThemeIdFacet } from "../../theme";
 import type { SourceRange } from "../active-range";
 import { rangeIsActive } from "../active-range";
 import { activeTableCellAt, TableWidget } from "../widgets/table";
-import { editorWidthBucket } from "../widgets/height-cache";
+import { editorWidthBucket, widgetGeometryRegistryFacet } from "../widgets/height-cache";
 import {
   pushReplaceDecoration,
   pushReplacementRange,
@@ -38,6 +38,7 @@ export function collectTableDecorations(
         view.state.facet(editorThemeIdFacet),
         activeTableCellAt(view.state, node.from),
         editorWidthBucket(view),
+        view.state.facet(widgetGeometryRegistryFacet),
       ),
     },
   );

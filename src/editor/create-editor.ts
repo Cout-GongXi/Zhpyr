@@ -30,6 +30,10 @@ import {
 import { documentContextFacet } from "./typora-mode/widgets/image";
 import { assetOperationHistory } from "./typora-mode/image-assets";
 import {
+  WidgetGeometryRegistry,
+  widgetGeometryRegistryFacet,
+} from "./typora-mode/widgets/height-cache";
+import {
   outlineCallbackFacet,
   outlinePlugin,
   type OutlineSnapshot,
@@ -46,16 +50,21 @@ export const editorModeFacet = Facet.define<EditorMode, EditorMode>({
   combine: (values) => values.at(-1) ?? "typora",
 });
 
-export interface CreateEditorOptions {
-  parent: HTMLElement;
+export interface CreateEditorStateOptions {
   document?: string;
   editable?: boolean;
   documentPath?: string;
   documentId?: string;
   themeId?: ThemeId;
   editorMode?: EditorMode;
+  geometryRegistry?: WidgetGeometryRegistry;
+  deferTyporaGeometry?: boolean;
   onDocumentChange?: (update: ViewUpdate) => void;
   onOutlineChange?: (snapshot: OutlineSnapshot) => void;
+}
+
+export interface CreateEditorOptions extends CreateEditorStateOptions {
+  parent: HTMLElement;
 }
 
 export const documentLoad = Annotation.define<boolean>();
@@ -64,6 +73,7 @@ const documentContextCompartment = new Compartment();
 const editorModeCompartment = new Compartment();
 const pendingEditorModes = new WeakMap<EditorView, EditorMode>();
 const pendingEditorModeUpdates = new WeakMap<EditorView, () => void>();
+const deferredTyporaGeometry = new WeakSet<EditorView>();
 
 const sourceModeTheme = EditorView.theme({
   "&.cm-editor-source .cm-scroller": {
@@ -118,18 +128,27 @@ function editorModeConfiguration(mode: EditorMode): Extension {
   return [editorModeFacet.of(mode), typoraMode()];
 }
 
-export function createEditor({
-  parent,
+function deferredTyporaConfiguration(): Extension {
+  return [
+    editorModeFacet.of("typora"),
+    EditorView.editorAttributes.of({ class: "cm-editor-loading" }),
+    outlinePlugin,
+  ];
+}
+
+export function createEditorState({
   document = "",
   editable = true,
   documentPath,
   documentId,
   themeId = "light",
   editorMode = "typora",
+  geometryRegistry = new WidgetGeometryRegistry(documentId ?? "untitled"),
+  deferTyporaGeometry = false,
   onDocumentChange,
   onOutlineChange,
-}: CreateEditorOptions): EditorView {
-  const state = EditorState.create({
+}: CreateEditorStateOptions): EditorState {
+  return EditorState.create({
     doc: document,
     extensions: [
       history(),
@@ -152,7 +171,12 @@ export function createEditor({
       keymap.of([...typoraCommandKeymap, ...defaultKeymap, ...historyKeymap]),
       markdownProfile,
       assetOperationHistory,
-      editorModeCompartment.of(editorModeConfiguration(editorMode)),
+      widgetGeometryRegistryFacet.of(geometryRegistry),
+      editorModeCompartment.of(
+        deferTyporaGeometry && editorMode === "typora"
+          ? deferredTyporaConfiguration()
+          : editorModeConfiguration(editorMode),
+      ),
       EditorView.updateListener.of((update) => {
         const isDocumentLoad = update.transactions.some((transaction) =>
           transaction.annotation(documentLoad),
@@ -168,7 +192,15 @@ export function createEditor({
     ],
   });
 
-  return new EditorView({ state, parent });
+}
+
+export function createEditor(options: CreateEditorOptions): EditorView {
+  const state = createEditorState(options);
+  const view = new EditorView({ state, parent: options.parent });
+  if (options.deferTyporaGeometry && (options.editorMode ?? "typora") === "typora") {
+    deferredTyporaGeometry.add(view);
+  }
+  return view;
 }
 
 export function setEditorTheme(view: EditorView, themeId: ThemeId): void {
@@ -186,7 +218,8 @@ export function setEditorMode(view: EditorView, mode: EditorMode): void {
       if (
         !nextMode ||
         view.destroyed ||
-        view.state.facet(editorModeFacet) === nextMode
+        (view.state.facet(editorModeFacet) === nextMode &&
+          !deferredTyporaGeometry.has(view))
       ) {
         return;
       }
@@ -198,11 +231,17 @@ export function setEditorMode(view: EditorView, mode: EditorMode): void {
         ],
         annotations: Transaction.addToHistory.of(false),
       });
+      deferredTyporaGeometry.delete(view);
       view.focus();
     };
     pendingEditorModeUpdates.set(view, applyMode);
   }
   runOrDeferWidgetUpdate(view, applyMode);
+}
+
+export function enableDeferredEditorGeometry(view: EditorView): void {
+  if (!deferredTyporaGeometry.has(view)) return;
+  setEditorMode(view, view.state.facet(editorModeFacet));
 }
 
 export function appendDocumentChunk(view: EditorView, text: string): void {
@@ -232,4 +271,28 @@ export function setEditorDocumentContext(
       }),
     ),
   });
+}
+
+export function setEditorStateDocumentContext(
+  state: EditorState,
+  documentId: string,
+  documentPath?: string,
+): EditorState {
+  return state.update({
+    effects: documentContextCompartment.reconfigure(
+      documentContextFacet.of({
+        documentId,
+        documentPath: documentPath ?? null,
+      }),
+    ),
+    annotations: Transaction.addToHistory.of(false),
+  }).state;
+}
+
+export function setEditorStateMode(state: EditorState, mode: EditorMode): EditorState {
+  if (state.facet(editorModeFacet) === mode) return state;
+  return state.update({
+    effects: editorModeCompartment.reconfigure(editorModeConfiguration(mode)),
+    annotations: Transaction.addToHistory.of(false),
+  }).state;
 }

@@ -302,6 +302,7 @@
   width: fit-content;
   margin-right: auto;
   margin-left: auto;
+  overflow: hidden;
 }
 
 .cm-md-image-widget-active-preview {
@@ -318,6 +319,16 @@
   max-height: 720px;
   border-radius: 5px;
   object-fit: contain;
+}
+
+.cm-md-image-widget-block img {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+}
+
+.cm-md-image-widget-block.cm-md-image-widget-active-preview img {
+  height: calc(100% - 0.55rem);
 }
 
 .cm-md-image-widget[style*="width"] img {
@@ -363,7 +374,7 @@
 }
 
 .cm-md-math-widget-block {
-  overflow-x: auto;
+  overflow: auto;
   margin: 0;
   padding: 0.75rem 0.6rem;
   line-height: 1.3;
@@ -406,7 +417,7 @@
 
 .cm-md-table-widget {
   position: relative;
-  overflow: visible;
+  overflow: auto;
   margin: 0;
   padding: 2.5rem 0 0.75rem;
   cursor: default;
@@ -606,10 +617,11 @@
   border: 0;
   background: transparent;
   cursor: pointer;
+  overflow: auto;
 }
 
 .cm-md-mermaid-widget {
-  overflow-x: auto;
+  overflow: auto;
   text-align: center;
 }
 

@@ -4,7 +4,7 @@ import { editorThemeIdFacet } from "../../theme";
 import type { SourceRange } from "../active-range";
 import { rangeIsActive } from "../active-range";
 import { MermaidWidget } from "../widgets/mermaid";
-import { editorWidthBucket } from "../widgets/height-cache";
+import { editorWidthBucket, widgetGeometryRegistryFacet } from "../widgets/height-cache";
 import {
   pushReplaceDecoration,
   pushReplacementRange,
@@ -37,6 +37,7 @@ export function collectMermaidDecorations(
         editorWidthBucket(view),
         node.from,
         node.to,
+        view.state.facet(widgetGeometryRegistryFacet),
       ),
     },
   );

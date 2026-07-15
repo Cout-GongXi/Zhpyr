@@ -34,20 +34,23 @@ import {
   resolveImageSource,
 } from "../src/editor/typora-mode/widgets/image";
 import {
-  cachedWidgetHeight,
-  clearWidgetHeightCache,
   requestWidgetMeasure,
-  widgetHeightKey,
+  WidgetGeometryRegistry,
+  widgetGeometryKey,
+  widgetGeometryRegistryFacet,
+  type WidgetGeometryKeyParts,
 } from "../src/editor/typora-mode/widgets/height-cache";
 
 let view: EditorView | null = null;
+let geometryRegistry = new WidgetGeometryRegistry("test-document");
 const originalCreateObjectUrl = URL.createObjectURL;
 
 afterEach(() => {
   view?.destroy();
   view = null;
   document.body.replaceChildren();
-  clearWidgetHeightCache();
+  geometryRegistry.dispose();
+  geometryRegistry = new WidgetGeometryRegistry("test-document");
   clearMocks();
   Object.defineProperty(URL, "createObjectURL", {
     configurable: true,
@@ -73,6 +76,7 @@ async function createTestView(
         markdownProfile,
         syntaxHighlighting(defaultHighlightStyle),
         documentContextFacet.of(documentContext),
+        widgetGeometryRegistryFacet.of(geometryRegistry),
         typoraMode(),
         extraExtensions,
       ],
@@ -596,7 +600,7 @@ describe("code, image and math widgets", () => {
     ).toBe(false);
   });
 
-  it("caches measured widget height by source and theme", () => {
+  it("stores measured widget geometry in the document session and isolates themes", () => {
     const element = document.createElement("div");
     document.body.append(element);
     vi.spyOn(element, "getBoundingClientRect").mockReturnValue({
@@ -610,14 +614,22 @@ describe("code, image and math widgets", () => {
       composing: false,
       requestMeasure,
     } as unknown as EditorView;
-    const lightKey = widgetHeightKey("table", "| a |", "light");
-    const darkKey = widgetHeightKey("table", "| a |", "dark");
+    const lightParts: WidgetGeometryKeyParts = {
+      kind: "table",
+      source: "| a |",
+      theme: "light",
+      widthBucket: 640,
+      variant: "rendered",
+    };
+    const darkParts = { ...lightParts, theme: "dark" };
+    const lightKey = widgetGeometryKey(geometryRegistry, lightParts);
+    const darkKey = widgetGeometryKey(geometryRegistry, darkParts);
 
-    requestWidgetMeasure(measureView, element, lightKey);
+    requestWidgetMeasure(measureView, element, geometryRegistry, lightKey, lightParts);
 
     expect(requestMeasure).toHaveBeenCalledOnce();
-    expect(cachedWidgetHeight(lightKey, 72)).toBe(214);
-    expect(cachedWidgetHeight(darkKey, 72)).toBe(72);
+    expect(geometryRegistry.estimatedHeight(lightKey, 72)).toBe(214);
+    expect(geometryRegistry.estimatedHeight(darkKey, 72)).toBe(72);
   });
 
   it("keeps rendered HTML blocks in document flow instead of a card", () => {
