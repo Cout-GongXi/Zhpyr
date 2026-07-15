@@ -17,6 +17,12 @@ All notable changes to Zphyr are documented here. The project follows Keep a Cha
 - Vitest is limited to Zphyr's own `tests/**/*.test.ts` suite.
 - Workspace trash behavior is injectable in Rust tests and no longer requires Finder.
 - Async block widgets keep fixed outer geometry; measurements no longer dispatch decoration rebuild transactions.
+- Document tabs now share the single top titlebar; sidebar spacing, close controls, active sidebar styling, and status metadata were simplified.
+- README now follows the conventional project, installation, usage, contributing, and license structure.
+
+### Fixed
+
+- Normalized Typora heading, fenced code, math, table, and HTML source lines to one fixed line box and disabled native browser scroll anchoring to prevent reverse movement while CodeMirror measures offscreen content.
 
 ## [0.1.0] - 2026-07-15
 

@@ -18,7 +18,9 @@ Lezer Markdown 负责增量语法树。Typora Mode 把 Decoration 分成两个�
 
 structural 层由 `StateField<TyporaDecorationState>` 提供，状态同时保存 `display`、`atomic` 和 `replacementRanges`；layout 层由独立 `StateField<DecorationSet>` 提供。点击 replacement 后，selection、forced active range 和两层 Decoration 在同一个 transaction 中更新。selection 更新先比较活动范围签名；composition 期间 StateField 只通过 transaction mapping 更新旧 Decoration。
 
-block Widget 的垂直间距必须进入 CodeMirror 高度模型，不得在 CodeMirror 管理的 widget 或 `.cm-line` 上使用未建模的垂直 margin。每个文档会话拥有独立 `WidgetGeometryRegistry`；key 包含文档 ID、Widget 类型、源码哈希、主题、编辑区宽度 bucket 和渲染变体，关闭会话时整体释放。图片、公式、表格、HTML 和 Mermaid 构造时从 registry 捕获稳定高度并把它纳入 `eq()`。测量只更新 registry 并调用 CodeMirror measure，不 dispatch transaction，也不重建 Widget。异步 pending/error/final 内容在固定高度、可内部滚动的外层容器内切换，因此滚动期间不会改变块高度。ResizeObserver 仅在 width bucket 变化时 composition-safe 地使对应宽度记录失效并重建结构层；实现不读取或修正 `scrollTop`。
+block Widget 的垂直间距必须进入 CodeMirror 高度模型，不得在 CodeMirror 管理的 widget 或 `.cm-line` 上使用未建模的垂直 margin。每个文档会话拥有独立 `WidgetGeometryRegistry`；key 包含文档 ID、Widget 类型、源码哈希、主题、编辑区宽度 bucket 和渲染变体，关闭会话时整体释放。图片、公式、表格、HTML 和 Mermaid 构造时从 registry 捕获稳定高度并把它纳入 `eq()`。测量只更新 registry 并调用 CodeMirror measure，不 dispatch transaction，也不重建 Widget。异步 pending/error/final 内容在固定高度、可内部滚动的外层容器内切换，因此滚动期间不会改变块高度。ResizeObserver 仅在 width bucket 变化时 composition-safe 地切换到新宽度 key 并重建结构层；旧宽度记录保留供窗口恢复该宽度时复用。实现不读取或修正 `scrollTop`。
+
+CodeMirror 对离屏普通文本先按默认行高估算，再在内容进入 DOM 时测量。为避免自定义行样式触发反向高度修正，Typora 标题、围栏、代码正文、数学源码、表格源码和 HTML 源码共享一个固定的 `--editor-line-height`；首尾边界用不参与布局的 inset shadow 绘制，任何 `.cm-line` 都不再增加上下 padding。`.cm-scroller` 使用原生滚动元素、强制即时滚动并关闭浏览器 `overflow-anchor`，只保留 CodeMirror 自己的高度锚定。
 
 列表、引用和围栏补齐的 Enter 行为只检查当前行，不扫描全文。命令使用 `EditorState.changeByRange`，因此正向/反向选区和多光标不会构造无效 selection；composition 期间命令直接交还给 CodeMirror 与浏览器。
 
@@ -49,7 +51,7 @@ JS 字符串和 CodeMirror 位置使用 UTF-16 code unit；Rust 会验证列位�
 
 Rust 最多读取前 1 MiB 样本进行编码检测，然后重新以 64 KiB 缓冲区流式解码并构建 Rope。前端不会接收一个完整文件字符串，而是按 256K Unicode scalar 请求 Rope 切片，逐块追加到一个只读 CodeMirror 状态。加载 transaction 带独立 Annotation，不进入撤销历史，也不会被回传成用户编辑。加载完成后才开启编辑与增量同步。
 
-非 UTF-8 文件可以正确读取；P0 保存统一输出 UTF-8，并在状态栏更新编码。
+非 UTF-8 文件可以正确读取；P0 保存统一输出 UTF-8，编码保留在文档元数据中。
 
 ## 性能纪律
 
@@ -72,9 +74,9 @@ HTML Shadow DOM 直接消费可继承的 CSS variables。Mermaid widget 把 them
 
 ## 应用壳布局
 
-标题栏与编辑区共享 `--editor-bg`。侧栏使用 `--surface-bg`，跨过标题栏网格行从窗口顶部延伸到底部；主标题栏只覆盖侧栏右侧的编辑区，保持文档标题居中，右侧保留侧栏、源码模式和主题三个图标。文档状态不再占用跨越侧栏和正文的独立 grid 行，也没有单独背景或顶部分割线；它位于 `editor-surface` 右下角的固定状态层，编辑器为该层预留高度，因此状态文字不会遮挡正文。状态层默认 `pointer-events: none`，只展示保存状态、编码、Markdown 类型与当前编辑模式。
+标题栏与编辑区共享 `--editor-bg`。侧栏使用 `--surface-bg`，跨过标题栏网格行从窗口顶部延伸到底部；主标题栏只覆盖侧栏右侧的编辑区，文档标签直接占用标题栏左侧空间，右侧保留侧栏、源码模式、主题和设置图标。文档状态不再占用跨越侧栏和正文的独立 grid 行，也没有单独背景或顶部分割线；它位于 `editor-surface` 右下角的固定状态层，编辑器为该层预留高度，因此状态文字不会遮挡正文。状态层默认 `pointer-events: none`，只展示当前编辑模式与活动文档字符数。
 
-标题栏下方的标签栏展示可序列化 `DocumentTab` 元数据。`DocumentSessionManager` 在 Vue/Pinia 外持有每标签的 `EditorState`、DocumentSync、outline、文档位置锚点和 WidgetGeometryRegistry；全应用只有一个 `EditorView`，切换标签时用 `setState` 保存/装入对应状态，再以文档位置 effect 对齐锚点，不存取像素 `scrollTop`。关闭标签会释放同步对象、Rust Rope/watcher 和整个几何 registry。
+内嵌标题栏的标签区展示可序列化 `DocumentTab` 元数据。`DocumentSessionManager` 在 Vue/Pinia 外持有每标签的 `EditorState`、DocumentSync、outline、文档位置锚点和 WidgetGeometryRegistry；全应用只有一个 `EditorView`，切换标签时用 `setState` 保存/装入对应状态，再以文档位置 effect 对齐锚点，不存取像素 `scrollTop`。关闭标签会释放同步对象、Rust Rope/watcher 和整个几何 registry。
 
 原生菜单、标题栏按钮和键盘事件统一调用 `CommandRegistry`，覆盖新建、打开、保存、另存为、关闭、撤销/重做、侧栏、主题、源码模式和设置。Tauri 菜单只发送稳定 command ID，不直接实现另一套业务逻辑。
 
@@ -130,7 +132,7 @@ Typora 模式的 Enter keymap 识别仅包含空白和 pipe 的当前行；列�
 
 围栏代码语言由集中注册表维护规范 ID、别名、显示名和动态 loader。JavaScript、TypeScript、JSX、TSX、JSON、HTML、CSS、Vue、Java、Python、C、C++、Rust、Go、SQL、Shell、YAML、XML 和 Markdown 均按需加载，首屏 bundle 不静态导入语言实现；高亮只使用主题语义 CSS tokens。
 
-代码块仍是同一个 CodeMirror 编辑表面。零尺寸绝对定位 widget 在右上角提供 hover 时显示的纯图标复制按钮，在右下角提供激活时的语言 combobox；复制范围只包含围栏正文，语言选择精确替换或插入 `CodeInfo` 并进入 history。代码块上下 padding 始终预留，控件显隐不改变 block 高度。
+代码块仍是同一个 CodeMirror 编辑表面。零尺寸绝对定位 widget 在右上角提供 hover 时显示的纯图标复制按钮，在右下角提供激活时的语言 combobox；复制范围只包含围栏正文，语言选择精确替换或插入 `CodeInfo` 并进入 history。控件以绝对定位覆盖在固定行盒上，显隐不改变 block 高度；代码首尾边界使用 inset shadow，不增加垂直 padding 或边框高度。
 
 普通输入继续使用 25ms 增量解析预算；带 `input.paste` user event 的 CodeMirror transaction 会在重建 changed top-level blocks 前确保本次受影响范围的 Lezer 语法树完整，从其他文档粘贴的标题、表格、代码块和媒体因此在同一刷新周期渲染。粘贴仍是单次可撤销正文 transaction，不额外修改 selection 或 history。
 
@@ -140,7 +142,7 @@ Rust `AssetService` 从 `DocumentManager` 获取已 canonicalize 的文档目录
 
 ## 标题规范
 
-标题只使用 Lezer 标准 ATX/Setext H1–H6 节点，不定义 H7。字号、行高、字重、字体和颜色全部引用主题变量；标题与标题内链接都没有下划线或底边框，层级仅由这些排版变量区分。标题 mark 不引入影响 CodeMirror 高度图的垂直 margin。
+标题只使用 Lezer 标准 ATX/Setext H1–H6 节点，不定义 H7。字号、固定行盒、字重、字体和颜色全部引用主题变量；标题与标题内链接都没有下划线或底边框，层级由字号与字重区分。标题 mark 不引入影响 CodeMirror 高度图的垂直 margin 或可变行高。
 
 ## 外部文件变化
 

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { EditorState } from "@codemirror/state";
-import { syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { describe, expect, it } from "vitest";
 import { markdownProfile } from "../src/editor/markdown-profile";
 
@@ -12,7 +12,8 @@ describe("standard heading presentation", () => {
       extensions: [markdownProfile],
     });
     const headings: string[] = [];
-    syntaxTree(state).iterate({
+    const tree = ensureSyntaxTree(state, state.doc.length, Number.POSITIVE_INFINITY) ?? syntaxTree(state);
+    tree.iterate({
       enter(node) {
         if (node.name.includes("Heading")) headings.push(node.name);
       },

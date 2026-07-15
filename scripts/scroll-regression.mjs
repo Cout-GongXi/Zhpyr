@@ -82,16 +82,33 @@ async function exerciseDirection(page, deltaY, iterations, label) {
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.evaluate(() => window.__ZPHYR_SCROLL_TEST__.resetTransactions());
   const positions = [];
+  const frameSnapshots = [];
   for (let index = 0; index < iterations; index += 1) {
     await page.mouse.wheel(0, deltaY);
-    await page.waitForTimeout(55);
-    positions.push((await page.evaluate(() => window.__ZPHYR_SCROLL_TEST__.snapshot())).from);
+    const frames = await page.evaluate(async () => {
+      const snapshots = [];
+      for (let frame = 0; frame < 4; frame += 1) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        snapshots.push(window.__ZPHYR_SCROLL_TEST__.snapshot());
+      }
+      return snapshots;
+    });
+    frameSnapshots.push(...frames);
+    positions.push(...frames.map((snapshot) => snapshot.from));
   }
   for (let index = 1; index < positions.length; index += 1) {
     const monotonic = deltaY > 0
       ? positions[index] >= positions[index - 1]
       : positions[index] <= positions[index - 1];
     assert(monotonic, `${label} scroll moved the visible document anchor backwards`);
+  }
+  for (let index = 1; index < frameSnapshots.length; index += 1) {
+    const previous = frameSnapshots[index - 1];
+    const current = frameSnapshots[index];
+    if (previous.from !== current.from || previous.top === null || current.top === null) continue;
+    const visualDelta = current.top - previous.top;
+    const stableDirection = deltaY > 0 ? visualDelta <= 2 : visualDelta >= -2;
+    assert(stableDirection, `${label} content moved visually against the wheel by ${visualDelta}px`);
   }
 
   const snapshot = await page.evaluate(() => window.__ZPHYR_SCROLL_TEST__.snapshot());

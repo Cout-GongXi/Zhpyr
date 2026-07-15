@@ -92,14 +92,17 @@ onBeforeUnmount(() => {
       @mousedown="handleTitlebarMouseDown"
       @dblclick="handleTitlebarDoubleClick"
     >
-      <div class="titlebar__leading" data-tauri-drag-region aria-hidden="true"></div>
-      <div class="titlebar__document" data-tauri-drag-region>
-        {{ ui.activeTitle }}{{ ui.isDirty ? " •" : "" }}{{ ui.hasExternalChange ? " ⚠" : "" }}
-      </div>
+      <DocumentTabBar
+        :tabs="ui.documentTabs"
+        :active-tab-id="ui.activeTabId"
+        @select="editorPane?.activateTab"
+        @close="editorPane?.closeTab"
+        @create="appCommands.execute('file.new')"
+      />
       <div class="titlebar__actions">
         <button
           type="button"
-          class="titlebar__icon-button"
+          class="titlebar__icon-button titlebar__sidebar-toggle"
           :title="ui.sidebarVisible ? '收起侧栏' : '显示侧栏'"
           :aria-label="ui.sidebarVisible ? '收起侧栏' : '显示侧栏'"
           :aria-pressed="ui.sidebarVisible"
@@ -137,13 +140,6 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </header>
-    <DocumentTabBar
-      :tabs="ui.documentTabs"
-      :active-tab-id="ui.activeTabId"
-      @select="editorPane?.activateTab"
-      @close="editorPane?.closeTab"
-      @create="appCommands.execute('file.new')"
-    />
     <EditorPane ref="editorPane" />
     <SettingsPanel v-if="ui.settingsVisible" />
     <div

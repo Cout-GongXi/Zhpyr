@@ -43,6 +43,7 @@ export const useUiStore = defineStore("ui", () => {
   const isDirty = ref(false);
   const statusText = ref("就绪");
   const activeEncoding = ref("UTF-8");
+  const activeCharacterCount = ref(0);
   const hasExternalChange = ref(false);
   const outlineItems = ref<OutlineItem[]>([]);
   const activeOutlineId = ref<string | null>(null);
@@ -110,6 +111,7 @@ export const useUiStore = defineStore("ui", () => {
     isDirty,
     statusText,
     activeEncoding,
+    activeCharacterCount,
     hasExternalChange,
     outlineItems,
     activeOutlineId,

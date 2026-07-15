@@ -600,6 +600,23 @@ describe("code, image and math widgets", () => {
     ).toBe(false);
   });
 
+  it("keeps decorated text lines on one measured line box", () => {
+    const css = readFileSync(
+      resolve("src/editor/typora-mode/typora-mode.css"),
+      "utf8",
+    );
+    const theme = readFileSync(resolve("src/editor/theme.ts"), "utf8");
+    const codeLineRule = css.match(/\.cm-line\.cm-md-code-line\s*\{([^}]*)\}/s)?.[1] ?? "";
+    const fenceLineRule = css.match(/\.cm-line\.cm-md-code-fence-line\s*\{([^}]*)\}/s)?.[1] ?? "";
+
+    expect(theme).toContain('overflowAnchor: "none"');
+    expect(theme).toContain('scrollBehavior: "auto"');
+    expect(theme).toContain('lineHeight: "var(--editor-line-height)"');
+    expect(codeLineRule).toContain("line-height: var(--editor-line-height)");
+    expect(fenceLineRule).toContain("line-height: var(--editor-line-height)");
+    expect(css).not.toMatch(/\.cm-line[^{}]*\{[^{}]*padding-(?:top|bottom):/s);
+  });
+
   it("stores measured widget geometry in the document session and isolates themes", () => {
     const element = document.createElement("div");
     document.body.append(element);

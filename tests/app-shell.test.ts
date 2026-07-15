@@ -50,10 +50,24 @@ describe("phase three application shell", () => {
     expect(pane.indexOf('class="statusbar"')).toBeGreaterThan(
       pane.indexOf('class="editor-surface"'),
     );
-    expect(editorPaneRule).toContain("grid-template-rows: 76px minmax(0, 1fr)");
+    expect(editorPaneRule).toContain("grid-template-rows: 42px minmax(0, 1fr)");
+    expect(pane).toContain("ui.activeCharacterCount.toLocaleString()");
+    expect(pane).not.toContain("<span>Markdown</span>");
+    expect(pane).not.toContain("ui.activeEncoding");
     expect(statusRule).toContain("position: absolute");
     expect(statusRule).toContain("pointer-events: none");
     expect(statusRule).not.toContain("border-top");
     expect(statusRule).not.toContain("background:");
+  });
+
+  it("integrates document tabs into the single top titlebar", () => {
+    const app = readSource("src/App.vue");
+    const headerStart = app.indexOf('<header');
+    const headerEnd = app.indexOf('</header>');
+    const tabbar = app.indexOf('<DocumentTabBar');
+
+    expect(tabbar).toBeGreaterThan(headerStart);
+    expect(tabbar).toBeLessThan(headerEnd);
+    expect(app).toContain("titlebar__sidebar-toggle");
   });
 });

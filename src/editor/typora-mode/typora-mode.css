@@ -155,11 +155,9 @@
 
 .cm-line.cm-md-code-fence-line {
   position: relative;
-  height: 1px;
-  min-height: 1px;
   overflow: visible;
   padding: 0;
-  line-height: 1px;
+  line-height: var(--editor-line-height);
 }
 
 .cm-md-code-controls-anchor {
@@ -264,23 +262,24 @@
   color: var(--code-text);
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
   font-size: 0.88rem;
-  line-height: 1.62;
+  line-height: var(--editor-line-height);
 }
 
 .cm-line.cm-md-code-line-first {
-  border-top: 1px solid var(--widget-border);
   border-radius: 6px 6px 0 0;
-  padding-top: 1.45rem;
+  box-shadow: inset 0 1px var(--widget-border);
 }
 
 .cm-line.cm-md-code-line-last {
-  border-bottom: 1px solid var(--widget-border);
   border-radius: 0 0 6px 6px;
-  padding-bottom: 1.45rem;
+  box-shadow: inset 0 -1px var(--widget-border);
 }
 
 .cm-line.cm-md-code-line-first.cm-md-code-line-last {
   border-radius: 6px;
+  box-shadow:
+    inset 0 1px var(--widget-border),
+    inset 0 -1px var(--widget-border);
 }
 
 .cm-md-image-source,
@@ -396,15 +395,13 @@
 }
 
 .cm-line.cm-md-math-editor-line-first {
-  border-top: 1px solid var(--widget-border);
   border-radius: 6px 6px 0 0;
-  padding-top: 0.6rem;
+  box-shadow: inset 0 1px var(--widget-border);
 }
 
 .cm-line.cm-md-math-editor-line-last {
-  border-bottom: 1px solid var(--widget-border);
   border-radius: 0 0 6px 6px;
-  padding-bottom: 0.25rem;
+  box-shadow: inset 0 -1px var(--widget-border);
 }
 
 .cm-md-math-widget-preview {
@@ -588,16 +585,14 @@
 
 .cm-line.cm-md-table-source-line-first,
 .cm-line.cm-md-html-source-line-first {
-  border-top: 1px solid var(--widget-border);
   border-radius: 6px 6px 0 0;
-  padding-top: 0.6rem;
+  box-shadow: inset 0 1px var(--widget-border);
 }
 
 .cm-line.cm-md-table-source-line-last,
 .cm-line.cm-md-html-source-line-last {
-  border-bottom: 1px solid var(--widget-border);
   border-radius: 0 0 6px 6px;
-  padding-bottom: 0.6rem;
+  box-shadow: inset 0 -1px var(--widget-border);
 }
 
 .cm-md-mermaid-widget {

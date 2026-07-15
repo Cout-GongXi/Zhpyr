@@ -1,111 +1,101 @@
 # Zphyr
 
-Zphyr 是面向 macOS 与 Windows 的高性能桌面 Markdown 编辑器。它以 Markdown 为唯一内容真源，在同一个 CodeMirror 6 编辑状态中提供 Typora 式所见即所得与源码模式，并通过 Tauri/Rust Rope 支撑大文件、增量保存、工作区和本地资产能力。
+Zphyr 是一款面向 macOS 和 Windows 的桌面 Markdown 编辑器。项目使用 Tauri、Vue 3、CodeMirror 6 与 Rust Rope，以 Markdown 作为唯一可编辑内容源，在同一个编辑器状态中提供所见即所得和源码两种模式。
 
-项目坚持当前架构，不迁移 Electron 或 ProseMirror。中文 IME、selection、undo history 与增量 revision 是编辑内核的稳定边界。
+主要功能：
 
-## 功能矩阵
+- 多标签编辑，每个标签独立保存正文、选择区、撤销历史、同步状态和冲突状态。
+- 标题、强调、链接、列表、引用、代码块、表格、图片、KaTeX、Mermaid、HTML、脚注和大纲。
+- 工作区文件树，以及新建、打开、保存、另存为、重命名、复制和删除文件。
+- 中文输入法组合输入保护、UTF-16 增量同步、Rust Rope 分块载入和原子保存。
+- dirty 草稿、标签顺序、工作区、文档位置和界面设置恢复。
+- 针对大文档和异步内容设计的固定几何与滚动稳定机制。
 
-| 领域 | 当前能力 |
-| --- | --- |
-| Markdown 编辑 | 标题、强调、链接、列表、任务、引用、行内/围栏代码、表格、图片、公式、Mermaid、HTML、脚注与大纲 |
-| 编辑模式 | 同一 `EditorView` 内切换 Typora/源码模式，正文、selection 与 history 不复制 |
-| 多标签与恢复 | 每标签独立 `EditorState`、undo/revision/dirty/conflict/outline/几何；app-data 元数据与 Rust Rope 原子草稿恢复 |
-| 输入与历史 | 中文 IME composition 保护、多选区、可撤销格式命令、列表/引用续写、表格键盘编辑 |
-| 文件 | 文件选择、编码检测、Rope 分块载入、32ms 增量同步、UTF-8 原子保存、外部变更哈希去重 |
-| 工作区 | 文件树、增量 watcher、创建/重命名/复制/废纸篓、系统打开与属性、路径越界防护 |
-| 媒体与代码 | 相对本地图片安全读取与资产操作、多语言按需高亮、KaTeX、Mermaid、净化后的 HTML |
-| 外观 | light/dark 语义主题、可调侧栏、原生窗口拖动、状态栏、透明活动滚动条 |
-| 性能 | Lezer 增量解析、受影响 Markdown block 重建、全文持久几何 Decoration、大文档基准 |
+Zphyr 不使用 Electron、ProseMirror 或 Milkdown 作为编辑内核。
 
-原生菜单、界面按钮和快捷键共用一个命令注册表；首轮设置覆盖主题、字体、默认编辑模式、侧栏与会话恢复。
+## Installation
 
-## 架构
+### 安装发行包
 
-```text
-Vue application shell / Pinia serializable UI state
-                      │
-             one CodeMirror EditorView
-                      │
-       EditorState.doc (Markdown single source)
-          │                         │
-Lezer + Typora Decorations     32ms UTF-16 edits
-          │                         │
- stable browser geometry      Tauri command boundary
-                                    │
-                         Rust DocumentManager / Rope
-                                    │
-                     atomic files, watcher, workspace
-```
+macOS 用户打开对应架构的 `.dmg` 文件，将 `zphyr.app` 拖入 `Applications`。当前测试包使用临时签名且尚未经过 Apple 公证；首次启动时可能需要右键应用并选择“打开”，或前往“系统设置 → 隐私与安全性”允许启动。
 
-- Vue 只负责应用壳与可序列化 UI 状态，不保存正文副本。
-- CodeMirror `EditorState.doc` 拥有正文、selection 和 undo history；Lezer 只增量解析受影响范围。
-- Rust Rope 是带 revision 的持久化镜像，用于分块载入、后台能力和原子保存，而不是第二套 UI 状态。
-- 所有位置协议使用零基行号与 UTF-16 列，Rust 拒绝落入代理对中间的坐标。
-- 本地资产与工作区路径在 Rust 侧 canonicalize，并限制在文档目录或工作区根内。
+Windows 用户安装对应的 Tauri 安装包，并确保系统已启用 WebView2。
 
-更完整的设计与安全边界见 [docs/architecture.md](docs/architecture.md)。
+### 从源码运行
 
-## 开发
+需要准备：
 
-前置条件：Node.js 22、稳定版 Rust、Tauri 2 对应平台依赖。macOS 使用 Xcode Command Line Tools；Windows 使用 WebView2 与 MSVC Build Tools。
+- Node.js 22
+- 稳定版 Rust 工具链
+- macOS：Xcode Command Line Tools
+- Windows：Microsoft C++ Build Tools 与 WebView2
 
 ```bash
+git clone git@github.com:Cout-GongXi/Zhpyr.git
+cd Zhpyr
 npm ci
 npm run hooks:install
-npm run dev
+npm run tauri -- dev
 ```
 
-启动桌面应用：
+构建当前平台安装包：
 
 ```bash
-npm run tauri dev
+npm run tauri -- build
 ```
 
-完整质量门禁：
+仅构建 macOS DMG：
+
+```bash
+npm run tauri -- build --bundles dmg
+```
+
+## Usage
+
+1. 启动 Zphyr 后，通过文件菜单或 `Ctrl/Cmd+O` 打开 Markdown 文件。
+2. 使用左侧“文件”面板选择工作目录，使用“大纲”在当前文档标题之间跳转。
+3. 使用顶部标签栏切换文档；关闭未保存标签时可选择保存、放弃或取消。
+4. 通过右上角按钮切换侧栏、源码模式、主题或打开设置。
+5. 使用 `Ctrl/Cmd+S` 保存，使用 `Ctrl/Cmd+Shift+S` 另存为。
+6. 状态栏显示当前编辑模式和当前文档字符数。
+
+常用快捷键：
+
+| 功能 | 快捷键 |
+| --- | --- |
+| 新建文档 | `Ctrl/Cmd+N` |
+| 打开文档 | `Ctrl/Cmd+O` |
+| 保存 | `Ctrl/Cmd+S` |
+| 另存为 | `Ctrl/Cmd+Shift+S` |
+| 关闭标签 | `Ctrl/Cmd+W` |
+| 撤销 | `Ctrl/Cmd+Z` |
+| 重做 | `Ctrl/Cmd+Shift+Z` |
+| 设置 | `Ctrl/Cmd+,` |
+
+## Contributing
+
+欢迎通过 Issue 和 Pull Request 参与项目。提交代码前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [AGENTS.md](AGENTS.md)。
+
+基本流程：
+
+1. 从 `main` 创建范围明确的分支；自动化分支使用 `codex/` 前缀。
+2. 功能代码、功能配置或依赖发生变化时，同步新增或更新 `docs/changes/*.md`。
+3. 将测试放在 `tests/**/*.test.ts`，不要削弱现有断言。
+4. 提交前运行完整质量门禁：
 
 ```bash
 npm run typecheck
 npm run test:run
+npm run test:scroll
 npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
 npm run docs:check
 ```
 
-生成约 20 MiB 的本地性能文档并运行核心基准：
+Pull Request 应说明修改动机、用户可见行为、兼容性和验证结果；界面修改请附截图，性能修改请附测量数据。
 
-```bash
-npm run fixture:large
-npm run benchmark:core
-```
+## License
 
-Vitest 仅扫描本项目的 `tests/**/*.test.ts`。功能代码、功能配置或依赖清单变化必须在同一提交中包含 `docs/changes/*.md`；规则见 [AGENTS.md](AGENTS.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)。
+Zphyr 当前尚未附带开源许可，除非仓库后续新增明确的 `LICENSE` 文件，否则保留所有权利。
 
-## 滚动稳定性原则
-
-- 会影响字体度量、宽度、换行、padding 或高度的 layout/structural Decoration 必须对全文持久存在。
-- 滚动及 `viewportChanged` 不得创建、删除、dispatch 或重建任何影响 CodeMirror 高度模型的 Decoration。
-- viewport 层只能绘制不改变几何尺寸的颜色、背景等效果。
-- 图片、公式、Mermaid、HTML 与表格必须使用稳定外层尺寸；异步状态切换不得反向推动可见内容。
-- 垂直间距必须进入 CodeMirror 高度模型，不使用动态 `.cm-line` padding 或未测量的外边距。
-- 位置恢复使用文档锚点，不读取或写回像素 `scrollTop`。
-
-## 平台支持
-
-| 平台 | 状态 |
-| --- | --- |
-| macOS | 首轮正式目标；Apple Silicon 与 Intel 由 Tauri/Rust 工具链构建 |
-| Windows 10/11 | 首轮正式目标；使用系统 WebView2 |
-| Linux | 当前不作为发布目标；核心代码尽量保持可移植 |
-
-## 路线图
-
-- 持续扩展会话 schema 迁移、冲突差异查看与跨窗口标签协作。
-- 扩展 Chromium 真滚轮矩阵到更多平台 WebView 与超宽表格/复杂 HTML 组合。
-- 后续：主题编辑器、图片上传、拼写检查与自动更新。
-
-## 参考项目与许可
-
-`milkup-main/` 是本地、被 Git 忽略的 MIT 参考项目。Zphyr 仅借鉴其产品信息架构和交互思路，不直接复制源码，也不将该目录打包或提交。
-
-Zphyr 当前处于早期开发阶段；发布许可将在首次公开发行前明确。
+本地参考项目 `milkup-main` 使用 MIT License；该许可仅适用于参考项目本身，不自动适用于 Zphyr。Zphyr 只借鉴其产品结构和交互思路，不复制其源码，也不提交或打包参考项目目录。

@@ -24,10 +24,13 @@ const semanticEditorThemeSpec = {
   },
   ".cm-scroller": {
     overflow: "auto",
+    overflowAnchor: "none",
+    scrollBehavior: "auto",
+    "--editor-line-height": "30.94px",
     fontFamily:
       'var(--editor-font, ui-serif, Charter, "Bitstream Charter", "Noto Serif SC", "Songti SC", serif)',
     fontSize: "17px",
-    lineHeight: "1.82",
+    lineHeight: "var(--editor-line-height)",
   },
   ".cm-content": {
     width: "calc(100% - 48px)",

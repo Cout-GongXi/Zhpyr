@@ -666,9 +666,6 @@ const editorWidthObserver = ViewPlugin.fromClass(
     private widthChanged(): void {
       const next = editorWidthBucket(this.view);
       if (next === this.bucket) return;
-      this.view.state.facet(widgetGeometryRegistryFacet)?.invalidate({
-        widthBucket: this.bucket,
-      });
       this.bucket = next;
       runOrDeferWidgetUpdate(this.view, () => {
         if (this.view.destroyed) return;

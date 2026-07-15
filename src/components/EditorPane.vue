@@ -433,6 +433,7 @@ function syncActiveSession(): void {
   currentDocumentId = session?.tab.documentId ?? "welcome";
   currentPath = session?.tab.path ?? undefined;
   documentSync = session?.sync ?? undefined;
+  ui.activeCharacterCount = session?.state.doc.length ?? 0;
 }
 
 function activateTab(tabId: string): void {
@@ -775,9 +776,20 @@ function installScrollTestHarness(): void {
         sync,
       });
       const block = [
+        "# Stable H1",
+        "",
         "## Stable mixed block",
         "",
+        "### Stable H3",
+        "",
+        "#### Stable H4",
+        "",
         "English text and **bold Markdown** with a [link](https://example.com).",
+        "",
+        "```ts",
+        "const stableLineBox = true",
+        "console.log(stableLineBox)",
+        "```",
         "",
         "| column | value |",
         "| --- | ---: |",
@@ -960,12 +972,8 @@ defineExpose({
     <div class="editor-surface">
       <div ref="host" class="editor-host" aria-label="Markdown 编辑器" />
       <footer class="statusbar" aria-label="文档状态" aria-live="polite">
-        <span class="statusbar__sync" :class="{ 'is-dirty': ui.isDirty }">
-          {{ ui.isDirty ? "未保存" : ui.statusText }}
-        </span>
-        <span>{{ ui.activeEncoding }}</span>
-        <span>Markdown</span>
         <span>{{ ui.editorMode === "typora" ? "所见即所得" : "源码" }}</span>
+        <span>{{ ui.activeCharacterCount.toLocaleString() }} 字符</span>
       </footer>
     </div>
   </section>
