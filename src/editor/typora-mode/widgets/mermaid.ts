@@ -1,6 +1,7 @@
 import { type EditorView, WidgetType } from "@codemirror/view";
 import { runOrDeferWidgetUpdate } from "../composition-guard";
 import {
+  fitWidgetContent,
   requestWidgetMeasure,
   stableBlockHeight,
   widgetGeometryKey,
@@ -97,6 +98,7 @@ export class MermaidWidget extends WidgetType {
                   wrapper.className = "mermaid-root";
                   wrapper.innerHTML = svg;
                   shadow.append(style, wrapper);
+                  fitWidgetContent(container, wrapper);
                   requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
                 });
               })

@@ -22,6 +22,14 @@ import {
   type WorkspaceTreeEvent,
 } from "../workspace/tauri-workspace";
 import { requestAppInput } from "../ui/input-dialog";
+import {
+  showWorkspaceNodeMenu,
+  type WorkspaceMenuAction,
+} from "../workspace/context-menu";
+import folderClosedIcon from "../assets/icons/folder-closed.png";
+import folderOpenIcon from "../assets/icons/folder-open.png";
+import folderOpeningIcon from "../assets/icons/folder-opening.gif";
+import markdownFileIcon from "../assets/icons/markdown-file.png";
 
 interface VisibleWorkspaceNode {
   node: WorkspaceNode;
@@ -62,6 +70,16 @@ const workspaceName = computed(() => {
   if (!ui.workspaceRoot) return "";
   return ui.workspaceRoot.split(/[\\/]/).filter(Boolean).at(-1) ?? ui.workspaceRoot;
 });
+
+function workspaceIcon(node: WorkspaceNode): string {
+  if (!node.isDirectory) return markdownFileIcon;
+  return ui.expandedDirectories.includes(node.path) ? folderOpenIcon : folderClosedIcon;
+}
+
+function workspaceOpeningIcon(node: WorkspaceNode): string | null {
+  if (!node.isDirectory || !ui.expandedDirectories.includes(node.path)) return null;
+  return folderOpeningIcon;
+}
 
 async function selectWorkspace(): Promise<void> {
   try {
@@ -159,7 +177,7 @@ async function deleteNode(node: WorkspaceNode): Promise<void> {
   await loadDirectory(node.parentPath, true);
 }
 
-async function runNodeAction(action: string, node: WorkspaceNode): Promise<void> {
+async function runNodeAction(action: WorkspaceMenuAction, node: WorkspaceNode): Promise<void> {
   try {
     const parent = node.isDirectory ? node.path : node.parentPath;
     if (action === "open") activateNode(node);
@@ -185,40 +203,7 @@ async function runNodeAction(action: string, node: WorkspaceNode): Promise<void>
 async function showNodeMenu(event: MouseEvent, node: WorkspaceNode): Promise<void> {
   event.preventDefault();
   ui.selectedTreePath = node.path;
-  const { Menu } = await import("@tauri-apps/api/menu");
-  const item = (id: string, text: string, enabled = true) => ({
-    id: `workspace-${id}`,
-    text,
-    enabled,
-    action: () => void runNodeAction(id, node),
-  });
-  const common = [
-    item("new-window", "在新窗口中打开", node.isDirectory || node.isMarkdown),
-    item("new-file", "新建文件"),
-    item("new-directory", "新建文件夹"),
-  ];
-  const menu = await Menu.new({
-    items: node.isDirectory
-      ? [
-          ...common,
-          item("rename", "重命名"),
-          item("delete", "删除"),
-          item("properties", "显示文件属性"),
-          item("copy-path", "复制文件路径"),
-          item("reveal", "打开文件位置"),
-        ]
-      : [
-          item("open", "打开"),
-          ...common,
-          item("duplicate", "创建副本"),
-          item("rename", "重命名"),
-          item("delete", "删除"),
-          item("properties", "显示文件属性"),
-          item("copy-path", "复制文件路径"),
-          item("reveal", "打开文件位置"),
-        ],
-  });
-  await menu.popup();
+  await showWorkspaceNodeMenu(node, runNodeAction);
 }
 
 function handleWorkspaceEvent(event: WorkspaceTreeEvent): void {
@@ -347,7 +332,19 @@ onBeforeUnmount(() => {
             class="workspace-tree__kind"
             :class="row.node.isDirectory ? 'is-folder' : 'is-file'"
             aria-hidden="true"
-          ></span>
+          >
+            <img
+              :key="`${row.node.path}:${ui.expandedDirectories.includes(row.node.path)}`"
+              :src="workspaceIcon(row.node)"
+              alt=""
+            >
+            <img
+              v-if="workspaceOpeningIcon(row.node)"
+              class="workspace-tree__opening-icon"
+              :src="workspaceOpeningIcon(row.node) ?? undefined"
+              alt=""
+            >
+          </span>
           <span class="workspace-tree__label">{{ row.node.name }}</span>
         </button>
       </div>

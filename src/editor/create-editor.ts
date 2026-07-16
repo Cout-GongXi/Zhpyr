@@ -43,6 +43,7 @@ import {
   setEditorTheme as reconfigureEditorTheme,
 } from "./theme";
 import type { ThemeId } from "../theme";
+import { lineOnlyTripleClickExtension } from "./line-selection";
 
 export type EditorMode = "typora" | "source";
 
@@ -156,6 +157,7 @@ export function createEditorState({
       drawSelection(),
       dropCursor(),
       rectangularSelection(),
+      lineOnlyTripleClickExtension,
       highlightActiveLine(),
       EditorState.allowMultipleSelections.of(true),
       editorTheme(themeId),

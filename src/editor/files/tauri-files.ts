@@ -31,7 +31,7 @@ export function isDesktopRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-export async function chooseAndOpenMarkdownFile(): Promise<
+export async function chooseAndOpenMarkdownFile(defaultPath?: string): Promise<
   OpenDocumentMetadata | undefined
 > {
   if (!isDesktopRuntime()) return undefined;
@@ -39,11 +39,19 @@ export async function chooseAndOpenMarkdownFile(): Promise<
   const path = await open({
     multiple: false,
     directory: false,
+    defaultPath,
     filters: [{ name: "Markdown", extensions: ["md", "markdown", "mdown", "txt"] }],
   });
   if (!path) return undefined;
 
   return openMarkdownPath(path);
+}
+
+export async function chooseMarkdownDirectory(): Promise<string | undefined> {
+  if (!isDesktopRuntime()) return undefined;
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const path = await open({ multiple: false, directory: true });
+  return typeof path === "string" ? path : undefined;
 }
 
 export async function openMarkdownPath(

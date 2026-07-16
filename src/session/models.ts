@@ -39,6 +39,8 @@ export interface PersistedUiSettings {
   defaultEditorMode: EditorMode;
   sidebarVisible: boolean;
   restoreLastSession: boolean;
+  /** Optional to preserve sessions written before this preference existed. */
+  defaultOpenDirectory?: string | null;
 }
 
 export interface PersistedAppSession {

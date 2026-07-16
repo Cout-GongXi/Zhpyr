@@ -4,6 +4,7 @@ import {
   StateEffect,
   StateField,
   Transaction,
+  type EditorState,
 } from "@codemirror/state";
 import {
   Decoration,
@@ -408,13 +409,16 @@ class TyporaModeView {
   private refreshQueued = false;
   private completeSyntaxTree = false;
   private destroyed = false;
+  private expectedState: EditorState;
 
   constructor(private readonly view: EditorView) {
+    this.expectedState = view.state;
     this.activeRanges = collectStateActiveRanges(view);
     this.requestRefresh(view);
   }
 
   update(update: ViewUpdate): void {
+    this.expectedState = update.state;
     const tableCellChanged = update.transactions.some((transaction) =>
       transaction.effects.some((effect) => effect.is(setActiveTableCellEffect)),
     );
@@ -575,6 +579,7 @@ class TyporaModeView {
       if (
         this.destroyed ||
         view.destroyed ||
+        view.state !== this.expectedState ||
         this.composition.isActive(view.composing)
       ) {
         return;

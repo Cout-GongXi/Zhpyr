@@ -35,7 +35,23 @@ import {
 import { createDocumentSync } from "../editor/sync/tauri-sync";
 import type { DocumentSync, SyncState } from "../editor/sync/types";
 import { useUiStore } from "../stores/ui";
-import type { WorkspaceTreeEvent } from "../workspace/tauri-workspace";
+import {
+  copyWorkspacePath,
+  createWorkspaceDirectory,
+  createWorkspaceFile,
+  deleteWorkspaceEntry,
+  duplicateWorkspaceFile,
+  openWorkspaceWindow,
+  renameWorkspaceEntry,
+  revealWorkspaceEntry,
+  showWorkspaceEntryProperties,
+  type WorkspaceTreeEvent,
+} from "../workspace/tauri-workspace";
+import {
+  showWorkspaceNodeMenu,
+  workspaceNodeFromFilePath,
+  type WorkspaceMenuAction,
+} from "../workspace/context-menu";
 import {
   DocumentSessionManager,
   normalizeDocumentPath,
@@ -47,13 +63,18 @@ import {
   readPersistedDocumentSessions,
 } from "../session/session-persistence";
 import { restoreDocumentDraft } from "../session/tauri-session";
-import type { PersistedDraftReference, PersistedTab } from "../session/models";
+import type {
+  DocumentTab,
+  PersistedDraftReference,
+  PersistedTab,
+} from "../session/models";
 import {
   APP_COMMANDS,
   appCommands,
   commandFromKeyboardEvent,
   type AppCommandId,
 } from "../commands/registry";
+import { requestAppInput } from "../ui/input-dialog";
 
 const host = useTemplateRef<HTMLDivElement>("host");
 const pane = useTemplateRef<HTMLElement>("pane");
@@ -153,6 +174,7 @@ watch(
     ui.editorMode,
     ui.sidebarVisible,
     ui.restoreLastSession,
+    ui.defaultOpenDirectory,
   ],
   () => scheduleSessionPersistence(),
 );
@@ -181,6 +203,7 @@ function queueSessionPersistence(): Promise<unknown> {
     defaultEditorMode: ui.editorMode,
     sidebarVisible: ui.sidebarVisible,
     restoreLastSession: ui.restoreLastSession,
+    defaultOpenDirectory: ui.defaultOpenDirectory,
   };
   sessionPersistenceQueue = sessionPersistenceQueue
     .catch(() => undefined)
@@ -311,6 +334,7 @@ async function restoreLastSession(): Promise<boolean> {
   ui.editorMode = persisted.ui.defaultEditorMode;
   ui.sidebarVisible = persisted.ui.sidebarVisible;
   ui.restoreLastSession = persisted.ui.restoreLastSession;
+  ui.defaultOpenDirectory = persisted.ui.defaultOpenDirectory ?? null;
   ui.workspaceRoot = persisted.workspace;
 
   const tabsById = new Map(persisted.tabs.map((tab) => [tab.id, tab]));
@@ -478,7 +502,7 @@ async function openFile(): Promise<void> {
   }
   let metadata: OpenDocumentMetadata | undefined;
   try {
-    metadata = await chooseAndOpenMarkdownFile();
+    metadata = await chooseAndOpenMarkdownFile(ui.defaultOpenDirectory ?? undefined);
     if (!metadata) return;
     busy = true;
     if (await loadOpenedDocument(metadata)) {
@@ -515,6 +539,82 @@ async function openWorkspaceMarkdown(path: string): Promise<void> {
   } finally {
     busy = false;
   }
+}
+
+async function createTabSibling(path: string, directory: boolean): Promise<void> {
+  const node = workspaceNodeFromFilePath(path);
+  const name = await requestAppInput({
+    title: directory ? "新建文件夹" : "新建文件",
+    label: directory ? "文件夹名称" : "文件名称",
+    value: directory ? "新建文件夹" : "untitled.md",
+    confirmText: "创建",
+  });
+  if (!name) return;
+  const created = directory
+    ? await createWorkspaceDirectory(node.parentPath, name)
+    : await createWorkspaceFile(node.parentPath, name);
+  ui.selectedTreePath = created.path;
+}
+
+async function runTabNodeAction(
+  action: WorkspaceMenuAction,
+  node: ReturnType<typeof workspaceNodeFromFilePath>,
+): Promise<void> {
+  try {
+    if (action === "open") await openWorkspaceMarkdown(node.path);
+    else if (action === "new-window") {
+      await openWorkspaceWindow(ui.workspaceRoot ?? node.parentPath, node.path);
+    } else if (action === "new-file") await createTabSibling(node.path, false);
+    else if (action === "new-directory") await createTabSibling(node.path, true);
+    else if (action === "duplicate") {
+      const duplicate = await duplicateWorkspaceFile(node.path);
+      ui.selectedTreePath = duplicate.path;
+    } else if (action === "rename") {
+      const newName = await requestAppInput({
+        title: "重命名",
+        label: "新名称",
+        value: node.name,
+      });
+      if (!newName || newName === node.name) return;
+      const renamed = await renameWorkspaceEntry(node.path, newName);
+      await handleWorkspaceTreeEvent({
+        kind: "rename",
+        path: renamed.path,
+        parentPath: renamed.parentPath,
+        oldPath: node.path,
+        oldParentPath: node.parentPath,
+        isDirectory: false,
+      });
+      ui.selectedTreePath = renamed.path;
+    } else if (action === "delete") {
+      if (!window.confirm(`确定将“${node.name}”移入系统废纸篓吗？`)) return;
+      await deleteWorkspaceEntry(node.path);
+      await handleWorkspaceTreeEvent({
+        kind: "remove",
+        path: node.path,
+        parentPath: node.parentPath,
+        isDirectory: false,
+      });
+      ui.selectedTreePath = null;
+    } else if (action === "properties") await showWorkspaceEntryProperties(node.path);
+    else if (action === "copy-path") await copyWorkspacePath(node.path);
+    else if (action === "reveal") await revealWorkspaceEntry(node.path);
+    ui.statusText = "工作目录已更新";
+  } catch (error) {
+    console.error("Document tab workspace operation failed", error);
+    ui.statusText = "文件操作失败";
+  }
+}
+
+async function showTabContextMenu(event: MouseEvent, tab: DocumentTab): Promise<void> {
+  event.preventDefault();
+  if (!tab.path) {
+    ui.statusText = "请先保存文档，再使用文件菜单";
+    return;
+  }
+  activateTab(tab.id);
+  const node = workspaceNodeFromFilePath(tab.path);
+  await showWorkspaceNodeMenu(node, runTabNodeAction);
 }
 
 async function handleWorkspaceTreeEvent(event: WorkspaceTreeEvent): Promise<void> {
@@ -931,6 +1031,7 @@ defineExpose({
   newFile,
   activateTab,
   closeTab,
+  showTabContextMenu,
 });
 </script>
 

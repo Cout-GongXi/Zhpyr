@@ -2,6 +2,7 @@ import { type EditorView, WidgetType } from "@codemirror/view";
 import { runOrDeferWidgetUpdate } from "../composition-guard";
 import {
   currentWidgetThemeKey,
+  fitWidgetContent,
   requestWidgetMeasure,
   stableBlockHeight,
   widgetGeometryKey,
@@ -76,6 +77,10 @@ export class MathWidget extends WidgetType {
               throwOnError: false,
               trust: false,
             });
+            const rendered = element.firstElementChild;
+            if (this.displayMode && rendered instanceof HTMLElement) {
+              fitWidgetContent(element, rendered);
+            }
             element.classList.remove("cm-md-math-widget-pending");
             requestWidgetMeasure(view, element, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
           } catch {

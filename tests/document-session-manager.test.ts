@@ -9,6 +9,7 @@ import {
   DocumentSessionManager,
   normalizeDocumentPath,
 } from "../src/session/document-session-manager";
+import { typoraLayoutDecorationField } from "../src/editor/typora-mode";
 import {
   APP_SESSION_SCHEMA_VERSION,
   isPersistedAppSession,
@@ -85,6 +86,69 @@ describe("DocumentSessionManager", () => {
     expect(firstSync.push).toHaveBeenCalled();
     expect(secondSync.push).toHaveBeenCalled();
     expect(first.geometryRegistry).not.toBe(second.geometryRegistry);
+  });
+
+  it("keeps the active tab's document and Typora decorations isolated after queued refreshes", async () => {
+    const manager = createManager();
+    manager.add({
+      tab: tab("one"),
+      document: "# First\n\n**first body**\n\n```ts\nconst first = true\n```",
+      themeId: "light",
+      editorMode: "typora",
+    });
+    manager.add({
+      tab: tab("two"),
+      document: "# Second\n\n**second body**\n\n```js\nconst second = true\n```",
+      themeId: "light",
+      editorMode: "typora",
+    });
+    manager.switchTo("one");
+    manager.switchTo("two");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(view!.state.doc.toString()).toContain("second body");
+    expect(view!.state.doc.toString()).not.toContain("first body");
+    const classes: string[] = [];
+    view!.state.field(typoraLayoutDecorationField).between(0, view!.state.doc.length, (_from, _to, decoration) => {
+      if (typeof decoration.spec.class === "string") classes.push(decoration.spec.class);
+    });
+    expect(classes.some((className) => className.includes("cm-md-heading-1"))).toBe(true);
+
+    manager.switchTo("one");
+    await Promise.resolve();
+    expect(view!.state.doc.toString()).toContain("first body");
+    expect(view!.state.doc.toString()).not.toContain("second body");
+  });
+
+  it("repairs an already-active tab when the reusable view was left on another state", () => {
+    const manager = createManager();
+    manager.add({
+      tab: tab("one"),
+      document: "# First document",
+      themeId: "light",
+      editorMode: "typora",
+    });
+    const second = manager.add({
+      tab: tab("two"),
+      document: "# Second document",
+      themeId: "light",
+      editorMode: "typora",
+    });
+
+    manager.switchTo("one");
+    // Simulates an obsolete asynchronous UI callback applying the wrong state
+    // after the tab metadata already says that "one" is active.
+    view!.setState(second.state);
+    expect(view!.state.doc.toString()).toContain("Second document");
+
+    // Choosing another tab first must not overwrite the saved first state.
+    manager.switchTo("two");
+    manager.switchTo("one");
+    expect(manager.switchTo("one")).toBe(true);
+    expect(manager.session("one")?.state).toBe(view!.state);
+    expect(view!.state.doc.toString()).toContain("First document");
+    expect(view!.state.doc.toString()).not.toContain("Second document");
   });
 
   it("focuses an existing tab for the same normalized path", () => {

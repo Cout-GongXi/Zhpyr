@@ -86,7 +86,9 @@ function decorateEditableFence(
   );
 
   decorations.push(
-    Decoration.line({ class: "cm-md-code-fence-line" }).range(openingLine.from),
+    Decoration.line({
+      class: "cm-md-code-fence-line cm-md-code-fence-line-open",
+    }).range(openingLine.from),
   );
   if (openingLine.from < openingLine.to) {
     decorations.push(hiddenMarker.range(openingLine.from, openingLine.to));
@@ -94,7 +96,9 @@ function decorateEditableFence(
 
   if (closingLine && closingMark) {
     decorations.push(
-      Decoration.line({ class: "cm-md-code-fence-line" }).range(closingLine.from),
+      Decoration.line({
+        class: "cm-md-code-fence-line cm-md-code-fence-line-close",
+      }).range(closingLine.from),
     );
     decorations.push(hiddenMarker.range(closingMark.from, closingLine.to));
   }

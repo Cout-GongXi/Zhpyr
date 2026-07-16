@@ -126,20 +126,22 @@ export function handleFootnotePointer(event: MouseEvent, view: EditorView): bool
 export const footnoteIndexPlugin = ViewPlugin.fromClass(
   class {
     private timer: number | undefined;
+    private expectedState: EditorState | undefined;
 
     update(update: ViewUpdate): void {
-      if (update.docChanged) this.schedule(update.view);
+      if (update.docChanged) this.schedule(update.view, update.state);
     }
 
     destroy(): void {
       if (this.timer !== undefined) window.clearTimeout(this.timer);
     }
 
-    private schedule(view: EditorView): void {
+    private schedule(view: EditorView, state: EditorState): void {
       if (this.timer !== undefined) window.clearTimeout(this.timer);
+      this.expectedState = state;
       this.timer = window.setTimeout(() => {
         this.timer = undefined;
-        if (view.destroyed || view.composing) return;
+        if (view.destroyed || view.composing || view.state !== this.expectedState) return;
         view.dispatch({ effects: setFootnoteIndex.of(buildFootnoteIndex(view.state)) });
       }, 160);
     }

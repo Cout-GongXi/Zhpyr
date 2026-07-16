@@ -147,6 +147,20 @@ export function stableBlockHeight(element: HTMLElement, height: number): void {
   element.style.maxHeight = `${height}px`;
 }
 
+/** Keep a rendered child inside a geometry-stable outer block without scrollbars. */
+export function fitWidgetContent(element: HTMLElement, content: HTMLElement): void {
+  const availableWidth = element.clientWidth;
+  const availableHeight = element.clientHeight;
+  const contentWidth = Math.max(content.scrollWidth, content.offsetWidth);
+  const contentHeight = Math.max(content.scrollHeight, content.offsetHeight);
+  if (!availableWidth || !availableHeight || !contentWidth || !contentHeight) return;
+
+  const scale = Math.min(1, availableWidth / contentWidth, availableHeight / contentHeight);
+  content.style.transformOrigin = "top left";
+  content.style.transform = scale < 0.999 ? `scale(${scale})` : "";
+  element.dataset.widgetScale = String(scale);
+}
+
 export function hashWidgetSource(source: string): string {
   let hash = 0x811c9dc5;
   for (let index = 0; index < source.length; index += 1) {

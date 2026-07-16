@@ -72,14 +72,16 @@ describe("phase four sidebar shell", () => {
 
   it("extends the outline sidebar through the titlebar row", () => {
     const sidebar = readSource("src/components/SidebarPanel.vue");
+    const contextMenu = readSource("src/workspace/context-menu.ts");
     const css = readSource("src/styles/app.css");
 
     expect(sidebar).toContain('role="tablist"');
     expect(sidebar).toContain("文件");
     expect(sidebar).toContain("大纲");
     expect(sidebar).toContain('<div class="sidebar-brand">Zphyr</div>');
-    expect(sidebar).toContain("打开文件位置");
-    expect(sidebar).toContain("显示文件属性");
+    expect(sidebar).toContain("showWorkspaceNodeMenu");
+    expect(contextMenu).toContain("打开文件位置");
+    expect(contextMenu).toContain("显示文件属性");
     expect(sidebar).not.toContain("<select");
     expect(sidebar).not.toContain("window.prompt");
     expect(css).toContain("grid-template-rows: 42px minmax(0, 1fr)");

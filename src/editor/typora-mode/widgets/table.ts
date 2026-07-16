@@ -14,6 +14,7 @@ import {
 } from "../composition-guard";
 import {
   currentWidgetThemeKey,
+  fitWidgetContent,
   requestWidgetMeasure,
   stableBlockHeight,
   widgetGeometryKey,
@@ -137,6 +138,8 @@ export class TableWidget extends WidgetType {
     const parsed = parseMarkdownTable(this.source, this.sourceFrom);
     if (!syncTableDom(dom, parsed, this.sourceFrom, this.sourceTo, this.activeCell)) return false;
     stableBlockHeight(dom, this.heightEstimate);
+    const content = dom.querySelector<HTMLElement>(".cm-md-table-scroll");
+    if (content) fitWidgetContent(dom, content);
     requestWidgetMeasure(view, dom, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
     this.requestActiveCellFocus(view, dom);
     return true;
@@ -300,6 +303,7 @@ function buildTableDom(
   table.append(header, body);
   scroll.append(table);
   container.append(scroll);
+  fitWidgetContent(container, scroll);
 }
 
 function syncTableDom(

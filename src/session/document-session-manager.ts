@@ -13,6 +13,7 @@ import type { DocumentSync } from "../editor/sync/types";
 import { setEditorStateTheme } from "../editor/theme";
 import type { OutlineSnapshot } from "../editor/typora-mode/outline";
 import { WidgetGeometryRegistry } from "../editor/typora-mode/widgets/height-cache";
+import { documentContextFacet } from "../editor/typora-mode/widgets/image";
 import type { ThemeId } from "../theme";
 import type { DocumentTab, PersistedTab } from "./models";
 
@@ -107,20 +108,28 @@ export class DocumentSessionManager {
   switchTo(tabId: string): boolean {
     const target = this.sessions.get(tabId);
     if (!target) return false;
-    if (this.activeId === tabId) {
+    // EditorView#setState is intentionally reused across tabs. If an async
+    // view callback ever leaves its DOM/state pair out of sync, selecting the
+    // already-active tab must still repair the binding rather than no-op.
+    if (this.activeId === tabId && this.isViewBoundTo(target)) {
       this.emitTabs();
       return true;
     }
 
-    this.captureActiveState();
+    if (this.activeId !== tabId) this.captureActiveState();
     this.activeId = tabId;
     this.view.setState(target.state);
+    if (!this.isViewBoundTo(target)) {
+      throw new Error(`editor state belongs to a different document: ${target.tab.documentId}`);
+    }
+    target.state = this.view.state;
     const anchor = Math.min(target.documentAnchor, target.state.doc.length);
     this.view.dispatch({
       effects: EditorView.scrollIntoView(anchor, { y: "start" }),
       annotations: Transaction.addToHistory.of(false),
     });
     this.options.onOutlineChange?.(target.outline);
+    this.view.requestMeasure();
     this.emitTabs();
     return true;
   }
@@ -180,6 +189,7 @@ export class DocumentSessionManager {
     );
     if (this.activeId === tabId) {
       this.view.setState(session.state);
+      session.state = this.view.state;
       this.view.dispatch({
         effects: EditorView.scrollIntoView(session.documentAnchor, { y: "start" }),
         annotations: Transaction.addToHistory.of(false),
@@ -235,6 +245,7 @@ export class DocumentSessionManager {
     session.documentAnchor = Math.min(Math.max(0, documentAnchor), length);
     if (this.activeId === tabId) {
       this.view.setState(session.state);
+      session.state = this.view.state;
       this.view.dispatch({
         effects: EditorView.scrollIntoView(session.documentAnchor, { y: "start" }),
         annotations: Transaction.addToHistory.of(false),
@@ -264,6 +275,7 @@ export class DocumentSessionManager {
     session.tab.loading = "idle";
     if (this.activeId === tabId) {
       this.view.setState(session.state);
+      session.state = this.view.state;
       this.view.requestMeasure();
     }
     this.emitTabs();
@@ -279,13 +291,17 @@ export class DocumentSessionManager {
   activeSession(): DocumentSession | null {
     if (!this.activeId) return null;
     const session = this.sessions.get(this.activeId) ?? null;
-    if (session && this.view.state !== session.state) session.state = this.view.state;
+    if (session && this.isViewBoundTo(session) && this.view.state !== session.state) {
+      session.state = this.view.state;
+    }
     return session;
   }
 
   session(tabId: string): DocumentSession | null {
     const session = this.sessions.get(tabId) ?? null;
-    if (session && this.activeId === tabId) session.state = this.view.state;
+    if (session && this.activeId === tabId && this.isViewBoundTo(session)) {
+      session.state = this.view.state;
+    }
     return session;
   }
 
@@ -338,6 +354,13 @@ export class DocumentSessionManager {
   private handleDocumentChange(tabId: string, update: ViewUpdate): void {
     const session = this.sessions.get(tabId);
     if (!session) return;
+    // A state carries its document identity. Never let a delayed view update
+    // from another tab mutate this session's state, dirty flag, or Rope sync.
+    if (
+      this.activeId !== tabId ||
+      this.view.state !== update.state ||
+      update.state.facet(documentContextFacet).documentId !== session.tab.documentId
+    ) return;
     session.state = update.state;
     session.tab.dirty = true;
     session.sync?.push(update);
@@ -354,13 +377,20 @@ export class DocumentSessionManager {
   private captureActiveState(): void {
     const active = this.activeId ? this.sessions.get(this.activeId) : null;
     if (!active) return;
+    // Do not poison the saved tab state when an obsolete callback has left the
+    // shared view displaying another document. switchTo() will restore the
+    // correct immutable state before this tab is used again.
+    if (!this.isViewBoundTo(active)) return;
     active.state = this.view.state;
     active.documentAnchor = this.view.visibleRanges[0]?.from ?? this.view.viewport.from;
   }
 
   private restoreActiveState(): void {
     const active = this.activeId ? this.sessions.get(this.activeId) : null;
-    if (active) this.view.setState(active.state);
+    if (!active) return;
+    this.view.setState(active.state);
+    active.state = this.view.state;
+    this.view.requestMeasure();
   }
 
   private findByNormalizedPath(path: string): DocumentSession | null {
@@ -381,6 +411,10 @@ export class DocumentSessionManager {
     const session = this.sessions.get(tabId);
     if (!session) throw new Error(`document tab not found: ${tabId}`);
     return session;
+  }
+
+  private isViewBoundTo(session: DocumentSession): boolean {
+    return this.view.state.facet(documentContextFacet).documentId === session.tab.documentId;
   }
 
   private emitTabs(): void {

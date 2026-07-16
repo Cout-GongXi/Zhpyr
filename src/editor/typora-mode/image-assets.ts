@@ -204,11 +204,12 @@ export function setImageScale(
     view.dispatch({
       changes: {
         from: details.imageFrom,
-        to: details.imageTo,
+        to: details.attributeTo ?? details.imageTo,
         insert: serializeImage(details.source, details.alt, zoom),
       },
       userEvent: "input.image.scale",
     });
+    view.requestMeasure();
   });
 }
 

@@ -30,11 +30,14 @@ import {
 } from "../src/editor/typora-mode/decorations/shared";
 import {
   documentContextFacet,
+  estimatedImageGeometry,
   estimatedImageHeight,
   resolveImageSource,
 } from "../src/editor/typora-mode/widgets/image";
 import {
+  fitWidgetContent,
   requestWidgetMeasure,
+  stableBlockHeight,
   WidgetGeometryRegistry,
   widgetGeometryKey,
   widgetGeometryRegistryFacet,
@@ -87,6 +90,34 @@ async function createTestView(
 }
 
 describe("code, image and math widgets", () => {
+  it("locks a rich block's outer geometry while its content renders", () => {
+    const element = document.createElement("div");
+    stableBlockHeight(element, 180);
+
+    expect(element.style.height).toBe("180px");
+    expect(element.style.maxHeight).toBe("180px");
+  });
+
+  it("scales oversized rich content inside its stable outer geometry", () => {
+    const element = document.createElement("div");
+    const content = document.createElement("div");
+    Object.defineProperties(element, {
+      clientWidth: { value: 300 },
+      clientHeight: { value: 150 },
+    });
+    Object.defineProperties(content, {
+      scrollWidth: { value: 600 },
+      offsetWidth: { value: 600 },
+      scrollHeight: { value: 200 },
+      offsetHeight: { value: 200 },
+    });
+
+    fitWidgetContent(element, content);
+
+    expect(content.style.transform).toBe("scale(0.5)");
+    expect(element.dataset.widgetScale).toBe("0.5");
+  });
+
   it("registers replacements as display, atomic, and metadata ranges", () => {
     const ranges = createTyporaDecorationRanges();
 
@@ -241,6 +272,24 @@ describe("code, image and math widgets", () => {
     expect(view!.state.doc.toString()).toBe(source);
   });
 
+  it("selects code language suggestions with arrow keys and Enter", async () => {
+    const source = "```ts\nconst value = 1\n```";
+    const parent = await createTestView(source, source.indexOf("value"));
+    const input = parent.querySelector<HTMLInputElement>(".cm-md-code-language-combobox input")!;
+    input.focus();
+    input.value = "j";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    const options = [...parent.querySelectorAll<HTMLButtonElement>(".cm-md-code-language-options button")];
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    const highlighted = parent.querySelector<HTMLButtonElement>(".cm-md-code-language-options .is-highlighted");
+    expect(highlighted?.dataset.languageId).toBe(options[1]?.dataset.languageId);
+    expect(input.getAttribute("aria-activedescendant")).toBe(highlighted?.id);
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(view!.state.doc.toString()).toContain(`\`\`\`${highlighted?.dataset.languageId}`);
+  });
+
   it("copies only the editable code body", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -253,8 +302,12 @@ describe("code, image and math widgets", () => {
     expect(copy.textContent).toBe("");
     expect(copy.querySelector("svg")).not.toBeNull();
     expect(copy.getAttribute("aria-label")).toBe("复制代码块内容");
-    copy.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, cancelable: true }));
+    copy.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, cancelable: true }));
+    await Promise.resolve();
     expect(writeText).toHaveBeenCalledWith("const value = 1");
+    expect(copy.classList.contains("is-copied")).toBe(true);
+    expect(copy.getAttribute("aria-label")).toBe("代码块已复制");
+    expect(parent.querySelector<HTMLInputElement>(".cm-md-code-language-combobox input")?.value).toBe("js");
   });
 
   it("renders Markdown structure immediately after a paste transaction", async () => {
@@ -358,9 +411,41 @@ describe("code, image and math widgets", () => {
     expect(estimatedImageHeight(null, 640, 100)).toBe(360);
     expect(estimatedImageHeight("50%", 640, 100)).toBe(180);
     expect(estimatedImageHeight("480px", 640, 67)).toBeCloseTo(180.9);
-    expect(estimatedImageHeight(null, 640, 200)).toBe(720);
+    expect(estimatedImageHeight(null, 640, 200)).toBe(360);
     expect(estimatedImageHeight(null, 640, 100, { width: 1, height: 1 })).toBe(1);
     expect(estimatedImageHeight(null, 640, 100, { width: 1600, height: 900 })).toBe(360);
+    expect(estimatedImageGeometry(null, 640, 67, { width: 300, height: 500 })).toEqual({
+      width: 201,
+      height: 335,
+    });
+  });
+
+  it("applies local intrinsic geometry to the mounted image box", async () => {
+    mockIPC((command) => {
+      if (command === "read_document_asset_metadata") {
+        return [{ width: 320, height: 640 }];
+      }
+      if (command === "read_document_asset") {
+        return new Uint8Array([137, 80, 78, 71]).buffer;
+      }
+      return undefined;
+    });
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn(() => "blob:zphyr-intrinsic-image"),
+    });
+    const source = "![portrait](images/portrait-geometry.png)\n\nafter";
+    const parent = await createTestView(source, source.length, {
+      documentId: "document-intrinsic",
+      documentPath: "/tmp/intrinsic.md",
+    });
+
+    await vi.waitFor(() => {
+      const container = parent.querySelector<HTMLElement>(".cm-md-image-widget-block");
+      expect(container?.style.width).toBe("320px");
+      expect(container?.style.height).toBe("640px");
+      expect(container?.getAttribute("style")).not.toContain("zoom");
+    });
   });
 
   it("loads a visible local image through document-scoped IPC", async () => {

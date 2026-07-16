@@ -97,9 +97,18 @@ onBeforeUnmount(() => {
         :active-tab-id="ui.activeTabId"
         @select="editorPane?.activateTab"
         @close="editorPane?.closeTab"
-        @create="appCommands.execute('file.new')"
+        @tab-menu="editorPane?.showTabContextMenu"
       />
       <div class="titlebar__actions">
+        <button
+          type="button"
+          class="titlebar__icon-button titlebar__new-document"
+          title="新建文档"
+          aria-label="新建文档"
+          @click="appCommands.execute('file.new')"
+        >
+          <span aria-hidden="true">＋</span>
+        </button>
         <button
           type="button"
           class="titlebar__icon-button titlebar__sidebar-toggle"

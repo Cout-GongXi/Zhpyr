@@ -161,11 +161,28 @@ describe("image attributes and asset history", () => {
   it("writes non-100% zoom as an HTML image in one undoable transaction", () => {
     const source = "![alt](image.png)";
     const editor = createView(source);
+    const requestMeasure = vi.spyOn(editor, "requestMeasure");
     setImageScale(editor, details(source), 67);
     expect(editor.state.doc.toString()).toBe(
       '<img src="image.png" alt="alt" style="zoom:67%;" />',
     );
+    expect(requestMeasure).toHaveBeenCalled();
     expect(undo(editor)).toBe(true);
     expect(editor.state.doc.toString()).toBe(source);
+  });
+
+  it("removes Markdown width attributes when switching to zoom syntax", () => {
+    const source = "![alt](image.png){width=60%}";
+    const editor = createView(source);
+    setImageScale(editor, {
+      ...details(source),
+      attributeFrom: source.indexOf("{width"),
+      attributeTo: source.length,
+      width: "60%",
+    }, 67);
+
+    expect(editor.state.doc.toString()).toBe(
+      '<img src="image.png" alt="alt" style="zoom:67%;" />',
+    );
   });
 });

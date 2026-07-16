@@ -62,6 +62,8 @@ describe("phase three application shell", () => {
 
   it("integrates document tabs into the single top titlebar", () => {
     const app = readSource("src/App.vue");
+    const tabs = readSource("src/components/DocumentTabBar.vue");
+    const css = readSource("src/styles/app.css");
     const headerStart = app.indexOf('<header');
     const headerEnd = app.indexOf('</header>');
     const tabbar = app.indexOf('<DocumentTabBar');
@@ -69,5 +71,11 @@ describe("phase three application shell", () => {
     expect(tabbar).toBeGreaterThan(headerStart);
     expect(tabbar).toBeLessThan(headerEnd);
     expect(app).toContain("titlebar__sidebar-toggle");
+    expect(app).toContain("titlebar__new-document");
+    expect(app).toContain("@tab-menu=\"editorPane?.showTabContextMenu\"");
+    expect(tabs).toContain("@contextmenu.prevent.stop");
+    expect(tabs).not.toContain("document-tabbar__new");
+    const closeRule = css.match(/\.document-tab__close\s*\{([^}]*)\}/s)?.[1] ?? "";
+    expect(closeRule).toContain("background: transparent");
   });
 });

@@ -43,9 +43,15 @@ const localImageCache = new Map<string, Promise<string>>();
 const MAX_CACHED_IMAGES = 128;
 const localImageMetadataCache = new Map<string, Promise<ImageIntrinsicSize | null>>();
 const localImageIntrinsicSizeCache = new Map<string, ImageIntrinsicSize | null>();
+const remoteImageIntrinsicSizeCache = new Map<string, ImageIntrinsicSize>();
 const pendingMetadataBatches = new Map<string, PendingMetadataBatch>();
 
 interface ImageIntrinsicSize {
+  width: number;
+  height: number;
+}
+
+interface ImageBoxGeometry {
   width: number;
   height: number;
 }
@@ -62,6 +68,8 @@ interface PendingMetadataBatch {
 
 export class ImageWidget extends WidgetType {
   private readonly heightEstimate: number;
+  private readonly widthEstimate: number;
+  private geometryTimer = 0;
 
   constructor(
     readonly source: ResolvedImageSource,
@@ -78,38 +86,23 @@ export class ImageWidget extends WidgetType {
   ) {
     super();
     const effectiveZoom = this.representation === "html" ? this.zoom : 100;
-    this.heightEstimate = this.geometryRegistry?.estimatedHeight(
-      this.heightCacheKey,
-      estimatedImageHeight(
-        this.width,
-        this.widthBucket,
-        effectiveZoom,
-        intrinsicImageSize(this.source),
-      ) + (this.active ? 8.8 * effectiveZoom / 100 : 0),
-    ) ?? estimatedImageHeight(
+    const geometry = estimatedImageGeometry(
       this.width,
       this.widthBucket,
       effectiveZoom,
       intrinsicImageSize(this.source),
-    ) + (this.active ? 8.8 * effectiveZoom / 100 : 0);
+    );
+    this.widthEstimate = geometry.width;
+    const fallbackHeight = geometry.height + this.activePreviewOffset(effectiveZoom);
+    this.heightEstimate = this.geometryRegistry?.estimatedHeight(
+      this.heightCacheKey,
+      fallbackHeight,
+    ) ?? fallbackHeight;
   }
 
-  primeIntrinsicSize(view: EditorView): void {
+  primeIntrinsicSize(_view: EditorView): void {
     if (this.source.kind !== "local") return;
-    void loadLocalImageMetadata(this.source).then((intrinsic) => {
-      if (!intrinsic || view.destroyed) return;
-      const effectiveZoom = this.representation === "html" ? this.zoom : 100;
-      const height = estimatedImageHeight(
-        this.width,
-        this.widthBucket,
-        effectiveZoom,
-        intrinsic,
-      ) + (this.active ? 8.8 * effectiveZoom / 100 : 0);
-      this.geometryRegistry?.record(this.heightCacheKey, this.geometryParts, height);
-      runOrDeferWidgetUpdate(view, () => {
-        if (!view.destroyed) view.requestMeasure();
-      });
-    });
+    void loadLocalImageMetadata(this.source);
   }
 
   eq(other: ImageWidget): boolean {
@@ -145,16 +138,11 @@ export class ImageWidget extends WidgetType {
     const block = isBlockImageWidget(view, this.actions);
     if (block) {
       container.classList.add("cm-md-image-widget-block");
-      const scale = this.representation === "html" && this.zoom > 0
-        ? this.zoom / 100
-        : 1;
-      stableBlockHeight(container, this.heightEstimate / scale);
+      container.style.width = `${this.widthEstimate}px`;
+      stableBlockHeight(container, this.heightEstimate);
     }
     if (this.active) container.classList.add("cm-md-image-widget-active-preview");
     if (this.width) container.style.width = this.width;
-    if (this.representation === "html" && this.zoom !== 100) {
-      container.style.zoom = `${this.zoom}%`;
-    }
     container.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -164,15 +152,42 @@ export class ImageWidget extends WidgetType {
     const image = document.createElement("img");
     image.alt = this.alt;
     image.title = this.title;
-    image.loading = "lazy";
+    image.loading = "eager";
     image.decoding = "async";
     image.addEventListener("load", () => {
-      requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
+      const intrinsic = validImageSize(image.naturalWidth, image.naturalHeight);
+      if (intrinsic && this.source.kind === "url") {
+        remoteImageIntrinsicSizeCache.set(this.source.value, intrinsic);
+      }
+      if (intrinsic && block) {
+        this.scheduleStableGeometry(view, container, () => {
+          this.applyGeometry(view, container, intrinsic);
+        });
+      }
+      else requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
     });
     image.addEventListener("error", () => {
       runOrDeferWidgetUpdate(view, () => {
         if (!container.isConnected) return;
         markImageError(container, this);
+        if (block) {
+          this.scheduleStableGeometry(view, container, () => {
+            container.style.width = `${Math.min(this.widthEstimate, 160)}px`;
+            stableBlockHeight(container, 48);
+            this.geometryRegistry?.record(
+              this.heightCacheKey,
+              this.geometryParts,
+              48,
+            );
+            requestWidgetMeasure(
+              view,
+              container,
+              this.geometryRegistry,
+              this.heightCacheKey,
+              this.geometryParts,
+            );
+          });
+        }
         requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
       });
     });
@@ -182,6 +197,14 @@ export class ImageWidget extends WidgetType {
       image.src = this.source.value;
     } else {
       container.classList.add("cm-md-image-widget-loading");
+      if (block) {
+        void loadLocalImageMetadata(this.source).then((intrinsic) => {
+          if (!intrinsic) return;
+          this.scheduleStableGeometry(view, container, () => {
+            this.applyGeometry(view, container, intrinsic);
+          });
+        });
+      }
       void loadLocalImage(this.source)
         .then((url) => {
           runOrDeferWidgetUpdate(view, () => {
@@ -204,6 +227,11 @@ export class ImageWidget extends WidgetType {
 
   ignoreEvent(): boolean {
     return false;
+  }
+
+  destroy(): void {
+    if (this.geometryTimer) window.clearTimeout(this.geometryTimer);
+    this.geometryTimer = 0;
   }
 
   get estimatedHeight(): number {
@@ -231,6 +259,55 @@ export class ImageWidget extends WidgetType {
     };
   }
 
+  private applyGeometry(
+    view: EditorView,
+    container: HTMLElement,
+    intrinsic: ImageIntrinsicSize,
+  ): void {
+    const effectiveZoom = this.representation === "html" ? this.zoom : 100;
+    const geometry = estimatedImageGeometry(
+      this.width,
+      this.widthBucket,
+      effectiveZoom,
+      intrinsic,
+    );
+    const height = geometry.height + this.activePreviewOffset(effectiveZoom);
+    container.style.width = `${geometry.width}px`;
+    stableBlockHeight(container, height);
+    this.geometryRegistry?.record(this.heightCacheKey, this.geometryParts, height);
+    requestWidgetMeasure(
+      view,
+      container,
+      this.geometryRegistry,
+      this.heightCacheKey,
+      this.geometryParts,
+    );
+  }
+
+  private scheduleStableGeometry(
+    view: EditorView,
+    container: HTMLElement,
+    apply: () => void,
+  ): void {
+    if (this.geometryTimer) window.clearTimeout(this.geometryTimer);
+    const attempt = () => {
+      this.geometryTimer = 0;
+      if (!container.isConnected || view.destroyed) return;
+      if (view.scrollDOM.classList.contains("is-scrolling")) {
+        this.geometryTimer = window.setTimeout(attempt, 120);
+        return;
+      }
+      runOrDeferWidgetUpdate(view, () => {
+        if (container.isConnected && !view.destroyed) apply();
+      });
+    };
+    attempt();
+  }
+
+  private activePreviewOffset(_zoom: number): number {
+    return this.active ? 8.8 : 0;
+  }
+
   private get ownerRange(): { from: number; to: number } {
     return {
       from: this.actions.imageFrom,
@@ -245,19 +322,32 @@ export function estimatedImageHeight(
   zoom: number,
   intrinsic: { width: number; height: number } | null = null,
 ): number {
+  return estimatedImageGeometry(width, widthBucket, zoom, intrinsic).height;
+}
+
+export function estimatedImageGeometry(
+  width: string | null,
+  widthBucket: number,
+  zoom: number,
+  intrinsic: { width: number; height: number } | null = null,
+): ImageBoxGeometry {
   const available = widthBucket > 0 ? widthBucket : 640;
   const percentage = /^(\d+(?:\.\d+)?)%$/.exec(width ?? "");
   const pixels = /^(\d+(?:\.\d+)?)px$/.exec(width ?? "");
-  const renderedWidth = percentage
+  const scale = Number.isFinite(zoom) && zoom > 0 ? zoom / 100 : 1;
+  const desiredWidth = percentage
     ? available * Number(percentage[1]) / 100
     : pixels
-      ? Math.min(available, Number(pixels[1]))
+      ? Number(pixels[1])
       : intrinsic
-        ? Math.min(available, intrinsic.width)
+        ? intrinsic.width
         : available;
-  const scale = Number.isFinite(zoom) && zoom > 0 ? zoom / 100 : 1;
+  const renderedWidth = Math.max(1, Math.min(available, desiredWidth * scale));
   const aspectRatio = intrinsic ? intrinsic.height / intrinsic.width : 9 / 16;
-  return Math.max(intrinsic ? 1 : 48, Math.min(720, renderedWidth * aspectRatio) * scale);
+  return {
+    width: renderedWidth,
+    height: Math.max(intrinsic ? 1 : 48, Math.min(720, renderedWidth * aspectRatio)),
+  };
 }
 
 function intrinsicImageSize(
@@ -266,6 +356,8 @@ function intrinsicImageSize(
   if (source.kind === "local") {
     return localImageIntrinsicSizeCache.get(localImageKey(source)) ?? null;
   }
+  const measured = remoteImageIntrinsicSizeCache.get(source.value);
+  if (measured) return measured;
   const match = /^data:image\/(gif|png);base64,([^#?]+)/i.exec(source.value);
   if (!match || typeof atob !== "function") return null;
   try {

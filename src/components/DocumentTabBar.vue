@@ -9,7 +9,7 @@ defineProps<{
 const emit = defineEmits<{
   select: [tabId: string];
   close: [tabId: string];
-  create: [];
+  tabMenu: [event: MouseEvent, tab: DocumentTab];
 }>();
 </script>
 
@@ -29,6 +29,7 @@ const emit = defineEmits<{
         @auxclick.middle.prevent="emit('close', tab.id)"
         @keydown.enter.prevent="emit('select', tab.id)"
         @keydown.space.prevent="emit('select', tab.id)"
+        @contextmenu.prevent.stop="emit('tabMenu', $event, tab)"
       >
         <span class="document-tab__state" aria-hidden="true">
           {{ tab.loading !== "idle" ? "◌" : tab.externalConflict ? "!" : tab.dirty ? "●" : "" }}
@@ -44,8 +45,5 @@ const emit = defineEmits<{
         </button>
       </div>
     </div>
-    <button type="button" class="document-tabbar__new" title="新建文档" aria-label="新建文档" @click="emit('create')">
-      <span aria-hidden="true">+</span>
-    </button>
   </nav>
 </template>

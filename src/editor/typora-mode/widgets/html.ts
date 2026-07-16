@@ -2,6 +2,7 @@ import DOMPurify from "dompurify";
 import { type EditorView, WidgetType } from "@codemirror/view";
 import {
   currentWidgetThemeKey,
+  fitWidgetContent,
   requestWidgetMeasure,
   stableBlockHeight,
   widgetGeometryKey,
@@ -59,17 +60,16 @@ export class HtmlBlockWidget extends WidgetType {
     root.className = "root";
     root.innerHTML = sanitizeHtmlBlock(this.source);
     for (const media of root.querySelectorAll("img, video, audio")) {
-      media.addEventListener("load", () =>
-        requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts),
-      );
-      media.addEventListener("loadedmetadata", () =>
-        requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts),
-      );
-      media.addEventListener("error", () =>
-        requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts),
-      );
+      const settleMedia = () => {
+        fitWidgetContent(container, root);
+        requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
+      };
+      media.addEventListener("load", settleMedia);
+      media.addEventListener("loadedmetadata", settleMedia);
+      media.addEventListener("error", settleMedia);
     }
     shadow.append(style, root);
+    fitWidgetContent(container, root);
     requestWidgetMeasure(view, container, this.geometryRegistry, this.heightCacheKey, this.geometryParts);
     return container;
   }

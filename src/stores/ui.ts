@@ -59,6 +59,7 @@ export const useUiStore = defineStore("ui", () => {
   const activeTabId = ref<string | null>(null);
   const fontFamily = ref("system");
   const restoreLastSession = ref(true);
+  const defaultOpenDirectory = ref<string | null>(null);
   const settingsVisible = ref(false);
 
   function toggleTheme(): void {
@@ -106,6 +107,10 @@ export const useUiStore = defineStore("ui", () => {
     settingsVisible.value = false;
   }
 
+  function setStartupBehavior(behavior: "restore" | "new"): void {
+    restoreLastSession.value = behavior === "restore";
+  }
+
   return {
     activeTitle,
     isDirty,
@@ -127,6 +132,7 @@ export const useUiStore = defineStore("ui", () => {
     activeTabId,
     fontFamily,
     restoreLastSession,
+    defaultOpenDirectory,
     settingsVisible,
     toggleTheme,
     toggleEditorMode,
@@ -136,5 +142,6 @@ export const useUiStore = defineStore("ui", () => {
     setDocumentTabs,
     openSettings,
     closeSettings,
+    setStartupBehavior,
   };
 });

@@ -1,5 +1,5 @@
 import { syntaxTree } from "@codemirror/language";
-import { EditorSelection, Facet } from "@codemirror/state";
+import { EditorSelection, Facet, type EditorState } from "@codemirror/state";
 import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
 
 export interface OutlineItem {
@@ -29,13 +29,14 @@ export const outlinePlugin = ViewPlugin.fromClass(
     private items: OutlineItem[] = [];
     private activeId: string | null = null;
     private timer: number | undefined;
+    private expectedState: EditorState | undefined;
 
     constructor(private readonly view: EditorView) {
       this.rebuild(view);
     }
 
     update(update: ViewUpdate): void {
-      if (update.docChanged) this.schedule(update.view);
+      if (update.docChanged) this.schedule(update.view, update.state);
       if (update.selectionSet || update.viewportChanged || update.docChanged) {
         this.updateActive(update.view);
       }
@@ -45,11 +46,14 @@ export const outlinePlugin = ViewPlugin.fromClass(
       if (this.timer !== undefined) window.clearTimeout(this.timer);
     }
 
-    private schedule(view: EditorView): void {
+    private schedule(view: EditorView, state: EditorState): void {
       if (this.timer !== undefined) window.clearTimeout(this.timer);
+      this.expectedState = state;
       this.timer = window.setTimeout(() => {
         this.timer = undefined;
-        if (!view.destroyed && !view.composing) this.rebuild(view);
+        if (!view.destroyed && !view.composing && view.state === this.expectedState) {
+          this.rebuild(view);
+        }
       }, 160);
     }
 

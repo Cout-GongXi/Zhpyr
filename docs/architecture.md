@@ -18,7 +18,7 @@ Lezer Markdown 负责增量语法树。Typora Mode 把 Decoration 分成两个�
 
 structural 层由 `StateField<TyporaDecorationState>` 提供，状态同时保存 `display`、`atomic` 和 `replacementRanges`；layout 层由独立 `StateField<DecorationSet>` 提供。点击 replacement 后，selection、forced active range 和两层 Decoration 在同一个 transaction 中更新。selection 更新先比较活动范围签名；composition 期间 StateField 只通过 transaction mapping 更新旧 Decoration。
 
-block Widget 的垂直间距必须进入 CodeMirror 高度模型，不得在 CodeMirror 管理的 widget 或 `.cm-line` 上使用未建模的垂直 margin。每个文档会话拥有独立 `WidgetGeometryRegistry`；key 包含文档 ID、Widget 类型、源码哈希、主题、编辑区宽度 bucket 和渲染变体，关闭会话时整体释放。图片、公式、表格、HTML 和 Mermaid 构造时从 registry 捕获稳定高度并把它纳入 `eq()`。测量只更新 registry 并调用 CodeMirror measure，不 dispatch transaction，也不重建 Widget。异步 pending/error/final 内容在固定高度、可内部滚动的外层容器内切换，因此滚动期间不会改变块高度。ResizeObserver 仅在 width bucket 变化时 composition-safe 地切换到新宽度 key 并重建结构层；旧宽度记录保留供窗口恢复该宽度时复用。实现不读取或修正 `scrollTop`。
+block Widget 的垂直间距必须进入 CodeMirror 高度模型，不得在 CodeMirror 管理的 widget 或 `.cm-line` 上使用未建模的垂直 margin。每个文档会话拥有独立 `WidgetGeometryRegistry`；key 包含文档 ID、Widget 类型、源码哈希、主题、编辑区宽度 bucket 和渲染变体，关闭会话时整体释放。图片、公式、表格、HTML 和 Mermaid 构造时从 registry 捕获稳定高度并把它纳入 `eq()`。测量只更新 registry 并调用 CodeMirror measure，不 dispatch transaction，也不重建 Widget。公式、Mermaid、表格和 HTML 使用固定的稳定外框；pending/error/final 内容只在框内绘制，超出空间的内容在内部缩放适配，不建立内部滚动容器，也不改变滚动中的块高度。图片优先使用批量固有尺寸直接建立精确外框，晚到的远程尺寸只在滚动停止后更新外框并请求 measure。ResizeObserver 仅在 width bucket 变化时 composition-safe 地切换到新宽度 key 并重建结构层；旧宽度记录保留供窗口恢复该宽度时复用。实现不读取或修正 `scrollTop`。
 
 CodeMirror 对离屏普通文本先按默认行高估算，再在内容进入 DOM 时测量。为避免自定义行样式触发反向高度修正，Typora 标题、围栏、代码正文、数学源码、表格源码和 HTML 源码共享一个固定的 `--editor-line-height`；首尾边界用不参与布局的 inset shadow 绘制，任何 `.cm-line` 都不再增加上下 padding。`.cm-scroller` 使用原生滚动元素、强制即时滚动并关闭浏览器 `overflow-anchor`，只保留 CodeMirror 自己的高度锚定。
 
@@ -59,7 +59,7 @@ Rust 最多读取前 1 MiB 样本进行编码检测，然后重新以 64 KiB 缓
 - Tauri 调用以 32ms 防抖并串行发送，避免跨批次乱序。
 - structural 和 layout Decoration 全文持久化；滚动不重建 Typora Decoration，也不改变高度模型。
 - 文档变化只重建合并后的受影响 Markdown 块，不在按键或滚动时全量扫描全文。
-- 图片使用浏览器原生 lazy loading；KaTeX JS、CSS 和字体只在第一个可见公式 Widget 挂载后动态加载。
+- 图片 Widget 只在进入 CodeMirror 可见 DOM 后加载，已挂载图片使用 eager 解码以尽快用固有尺寸收敛外框；KaTeX JS、CSS 和字体只在第一个可见公式 Widget 挂载后动态加载。
 - Rust Rope 保存使用流式 writer；后续搜索和索引不需要把全文传回前端。
 
 开发构建会保留最近 240 次 Typora Decoration 重建耗时，并统计中位数、P95 和最大值。在浏览器开发工具中可调用 `window.__ZZYPHYR_PERFORMANCE__.summary()`，也可以运行 `npm run benchmark:core` 获取可重复的核心大文档基线。
@@ -74,9 +74,9 @@ HTML Shadow DOM 直接消费可继承的 CSS variables。Mermaid widget 把 them
 
 ## 应用壳布局
 
-标题栏与编辑区共享 `--editor-bg`。侧栏使用 `--surface-bg`，跨过标题栏网格行从窗口顶部延伸到底部；主标题栏只覆盖侧栏右侧的编辑区，文档标签直接占用标题栏左侧空间，右侧保留侧栏、源码模式、主题和设置图标。文档状态不再占用跨越侧栏和正文的独立 grid 行，也没有单独背景或顶部分割线；它位于 `editor-surface` 右下角的固定状态层，编辑器为该层预留高度，因此状态文字不会遮挡正文。状态层默认 `pointer-events: none`，只展示当前编辑模式与活动文档字符数。
+标题栏与编辑区共享 `--editor-bg`。侧栏使用 `--surface-bg`，跨过标题栏网格行从窗口顶部延伸到底部；主标题栏只覆盖侧栏右侧的编辑区，文档标签直接占用标题栏左侧空间，右侧保留新建、侧栏、源码模式、主题和设置图标。文档状态不再占用跨越侧栏和正文的独立 grid 行，也没有单独背景或顶部分割线；它位于 `editor-surface` 右下角的固定状态层，编辑器为该层预留高度，因此状态文字不会遮挡正文。状态层默认 `pointer-events: none`，只展示当前编辑模式与活动文档字符数。
 
-内嵌标题栏的标签区展示可序列化 `DocumentTab` 元数据。`DocumentSessionManager` 在 Vue/Pinia 外持有每标签的 `EditorState`、DocumentSync、outline、文档位置锚点和 WidgetGeometryRegistry；全应用只有一个 `EditorView`，切换标签时用 `setState` 保存/装入对应状态，再以文档位置 effect 对齐锚点，不存取像素 `scrollTop`。关闭标签会释放同步对象、Rust Rope/watcher 和整个几何 registry。
+内嵌标题栏的标签区展示可序列化 `DocumentTab` 元数据，关闭按钮始终透明且只用图标表达。已保存标签的右键事件把路径还原为 `WorkspaceNode`，并复用文件树同一菜单定义；未保存标签不会伪造文件操作。`DocumentSessionManager` 在 Vue/Pinia 外持有每标签的 `EditorState`、DocumentSync、outline、文档位置锚点和 WidgetGeometryRegistry；全应用只有一个 `EditorView`，切换标签时用 `setState` 保存/装入对应状态，并核对 document-context Facet 中的文档 ID。若异步回调留下了错误绑定，重新选择当前标签会强制恢复其独立状态，错误状态也不会写回其它会话；位置仍以文档位置 effect 对齐，不存取像素 `scrollTop`。关闭标签会释放同步对象、Rust Rope/watcher 和整个几何 registry。
 
 原生菜单、标题栏按钮和键盘事件统一调用 `CommandRegistry`，覆盖新建、打开、保存、另存为、关闭、撤销/重做、侧栏、主题、源码模式和设置。Tauri 菜单只发送稳定 command ID，不直接实现另一套业务逻辑。
 
@@ -90,7 +90,7 @@ HTML Shadow DOM 直接消费可继承的 CSS variables。Mermaid widget 把 them
 
 Pinia 保存 `sidebarVisible` 和限制在 180–480px 的 `sidebarWidth`，默认宽度为 240px。桌面端分隔条使用 Pointer Events 与 pointer capture；拖动期间通过 `requestAnimationFrame` 合并宽度更新，结束时才写入本地持久化，并 composition-safe 地调用一次 `EditorView.requestMeasure()`。侧栏交互不 dispatch CodeMirror transaction，也不接触正文、selection 或 history。
 
-窄窗口首次打开时侧栏默认收起，展开后以 overlay 覆盖在编辑器上方，背景按钮可关闭侧栏，不挤压正文。编辑器、目录、后续文档树、表格、Mermaid 和块公式的滚动条默认透明；捕获到原生 scroll 事件后仅临时添加视觉 class，并在 hover、键盘焦点或滚动活动期间显示滑块。实现不读取或修改 `scrollTop`，不设置稳定 gutter，并在 `prefers-reduced-motion` 下关闭淡入淡出动画，以保留系统 overlay scrollbar 行为。
+窄窗口首次打开时侧栏默认收起，展开后以 overlay 覆盖在编辑器上方，背景按钮可关闭侧栏，不挤压正文。只有编辑器、目录和文档树拥有滚动条；表格、Mermaid 和块公式保持固定外框，内容必要时在框内缩放。捕获到原生 scroll 事件后仅临时添加视觉 class，并在 hover、键盘焦点或滚动活动期间显示滑块。实现不读取或修改 `scrollTop`，不设置稳定 gutter，并在 `prefers-reduced-motion` 下关闭淡入淡出动画，以保留系统 overlay scrollbar 行为。
 
 ## Workspace 与文档树
 
@@ -99,6 +99,8 @@ Rust `WorkspaceService` 按 Tauri window label 保存相互隔离的 session，�
 watcher 把 create、remove、rename 和 modify 转换为包含新旧父目录的增量 `workspace-tree-event`。前端仅批量刷新已经加载且受影响的父目录，不重新读取整棵树。树节点缓存保留在 `SidebarPanel` 的组件状态中；Pinia 只保存 `sidebarTab`、`workspaceRoot`、`expandedDirectories`、`selectedTreePath` 及已有大纲元数据，不保存 Markdown 正文。
 
 点击 Markdown 节点复用 `open_document`、`read_document_chunk` 和现有 CodeMirror 流式装载流程，切换前沿用未保存确认。活动文件或其祖先目录被 workspace 重命名时，Rust 使用结构化 `Path::strip_prefix` 计算新位置并 canonicalize，只更新 session、CodeMirror document context 和文件 watcher 的路径元数据，不替换 `EditorState`，因此 doc、selection 和 history 保持不变；活动文件被删除时标记外部冲突，不静默丢弃编辑内容。
+
+文件树和已保存文档标签共同调用 `showWorkspaceNodeMenu`，因此打开、在新窗口中打开、新建文件/文件夹、创建副本、重命名、删除、显示属性、复制路径和打开文件位置只有一份菜单定义。标签触发重命名或删除后仍通过结构化 workspace event 更新全部相关 document session；菜单本身不保存正文副本。
 
 ## 源码模式
 
@@ -120,19 +122,19 @@ Typora 模式的 Enter keymap 识别仅包含空白和 pipe 的当前行；列�
 
 表格 replacement 的非激活单元格渲染受限的加粗、斜体、删除线、行内代码和安全链接；点击单格后只把该格切换为受控单行 input，不使用 contenteditable。input 从当前 `EditorState.doc` 的 Lezer Table source range 构建，只替换对应 cell range，pipe 和反斜杠在写回时转义。composition 期间不 dispatch，`compositionend` 后只提交一次。Tab/Shift-Tab 在 cell 间移动；末格 Tab 使用 transaction 序列化并新增 body row。顶部固定预留工具栏只在表格激活后显示一个“调整”菜单和删除整表按钮；删除整表是一次可撤销 transaction。
 
-表格工具栏使用图标按钮：左侧表格图标向上弹出上方/下方插入行、左侧/右侧插入列、删除当前行和删除当前列六项操作，右侧垃圾桶图标删除整表。非激活表格不显示工具栏，非激活单元格也不提供 hover 高亮；横向滚动由表格内部容器承担，向上弹出的菜单不会被裁切。
+表格工具栏使用图标按钮：左侧表格图标向上弹出上方/下方插入行、左侧/右侧插入列、删除当前行和删除当前列六项操作，右侧垃圾桶图标删除整表。非激活表格不显示工具栏，非激活单元格也不提供 hover 高亮；表格按容器宽度固定列宽并在单元格内换行，向上弹出的菜单不会被裁切。
 
 ## 图片与资产操作
 
-图片活动态保留 CodeMirror 中可直接编辑的 Markdown 或安全 `HtmlImage` 源码，并在其后追加同一图片 widget 作为预览；所有缩放档位点击后都进入相同源码态，selection 离开 owner 后恢复为 replacement。独占一行的图片使用 block decoration，源码在预览上方，预览相对编辑区水平居中；行内图片保持行内语义。预览的加载、错误、宽度和主题变化继续使用 composition-safe `requestMeasure()`，不读取或修改 `scrollTop`。右键菜单使用 Tauri 原生 `Menu`，文件操作只传递文档 ID、当前图片源和用户选择，不把文件数据放入 Pinia 或 Vue。
+图片活动态保留 CodeMirror 中可直接编辑的 Markdown 或安全 `HtmlImage` 源码，并在其后追加同一图片 widget 作为预览；所有缩放档位点击后都进入相同源码态，selection 离开 owner 后恢复为 replacement。独占一行的图片使用 block decoration，源码在预览上方，预览相对编辑区水平居中；行内图片保持行内语义。本地图片批量读取固有宽高，远程未知尺寸先使用 16:9 外框；外框按编辑区宽度、固有尺寸和缩放档位计算实际像素宽高，内部图片使用 `object-fit: contain`，不再依赖 CSS `zoom`。晚到的固有尺寸和错误态在滚动静止后更新稳定外框、写入 session geometry registry 并调用 composition-safe `requestMeasure()`，不 dispatch transaction，也不读取或修改 `scrollTop`。右键菜单使用 Tauri 原生 `Menu`，文件操作只传递文档 ID、当前图片源和用户选择，不把文件数据放入 Pinia 或 Vue。
 
-`{width=60%}` 和 `{width=480px}` 继续由项目 Lezer Markdown extension 读取以兼容旧文档，但新的缩放操作不再写该语法。安全 `<img src="..." alt="..." style="zoom:80%;" />` 由专用 `HtmlImage` Lezer 节点解析，不扩展普通行内 HTML。Markdown `Image` 与 `HtmlImage` 共享 widget、路径操作和原生右键菜单；100% 序列化为 `![alt](path)`，其他锁定档位序列化为 `<img ... style="zoom:N%;" />`，切换表示形式使用一次可撤销 CodeMirror transaction。
+`{width=60%}` 和 `{width=480px}` 继续由项目 Lezer Markdown extension 读取以兼容旧文档，但新的缩放操作不再写该语法。安全 `<img src="..." alt="..." style="zoom:80%;" />` 由专用 `HtmlImage` Lezer 节点解析，不扩展普通行内 HTML。Markdown `Image` 与 `HtmlImage` 共享 widget、路径操作和原生右键菜单；100% 序列化为 `![alt](path)`，其他锁定档位序列化为 `<img ... style="zoom:N%;" />`，渲染时把 zoom 转换为外框尺寸而不是浏览器缩放。切换表示形式使用一次可撤销 CodeMirror transaction，移除旧 width attribute，并立即请求 CodeMirror measure。
 
 ## 代码语言与控件
 
 围栏代码语言由集中注册表维护规范 ID、别名、显示名和动态 loader。JavaScript、TypeScript、JSX、TSX、JSON、HTML、CSS、Vue、Java、Python、C、C++、Rust、Go、SQL、Shell、YAML、XML 和 Markdown 均按需加载，首屏 bundle 不静态导入语言实现；高亮只使用主题语义 CSS tokens。
 
-代码块仍是同一个 CodeMirror 编辑表面。零尺寸绝对定位 widget 在右上角提供 hover 时显示的纯图标复制按钮，在右下角提供激活时的语言 combobox；复制范围只包含围栏正文，语言选择精确替换或插入 `CodeInfo` 并进入 history。控件以绝对定位覆盖在固定行盒上，显隐不改变 block 高度；代码首尾边界使用 inset shadow，不增加垂直 padding 或边框高度。
+代码块仍是同一个 CodeMirror 编辑表面。零尺寸绝对定位 widget 在围栏头部左侧持续显示语言 combobox、右侧持续显示纯图标复制按钮；复制范围只包含围栏正文，成功后按钮在 1.5 秒内切换为对勾，失败则使用错误色，语言选择精确替换或插入 `CodeInfo` 并进入 history。combobox 支持鼠标、上下方向键、Enter 与 Escape。控件覆盖在固定围栏行盒上，状态反馈不改变 block 高度；代码首尾边界使用不影响行高的视觉分隔，不增加垂直 padding 或边框高度。全局 `EditorView.mouseSelectionStyle` 覆盖 CodeMirror 默认三击行为，使选区停在当前行 `line.to`，不把换行符和下一行开头纳入选区。Typora、大纲和脚注的延迟刷新会验证当前 `EditorState` 身份，防止标签切换后的过期回调污染另一个会话。
 
 普通输入继续使用 25ms 增量解析预算；带 `input.paste` user event 的 CodeMirror transaction 会在重建 changed top-level blocks 前确保本次受影响范围的 Lezer 语法树完整，从其他文档粘贴的标题、表格、代码块和媒体因此在同一刷新周期渲染。粘贴仍是单次可撤销正文 transaction，不额外修改 selection 或 history。
 
