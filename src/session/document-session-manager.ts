@@ -1,19 +1,22 @@
-import { Transaction, type EditorState } from "@codemirror/state";
+import type { EditorState } from "@codemirror/state";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import {
   createEditorState,
   documentLoad,
-  enableEditorStateGeometry,
+  setEditorMode as reconfigureEditorMode,
   setEditorStateEditable,
   setEditorStateDocumentContext,
   setEditorStateMode,
+  setEditorTheme,
   type EditorMode,
-} from "../editor/create-editor";
+} from "../editor/core/create-editor";
+import { withoutHistory } from "../editor/core/transactions";
 import type { DocumentSync } from "../editor/sync/types";
 import { setEditorStateTheme } from "../editor/theme";
-import type { OutlineSnapshot } from "../editor/typora-mode/outline";
-import { WidgetGeometryRegistry } from "../editor/typora-mode/widgets/height-cache";
-import { documentContextFacet } from "../editor/typora-mode/widgets/image";
+import {
+  atomicDocumentContextFacet,
+  type AtomicOutlineSnapshot,
+} from "@zphyr/atomic-editor";
 import type { ThemeId } from "../theme";
 import type { DocumentTab, PersistedTab } from "./models";
 
@@ -21,8 +24,6 @@ export interface DocumentSession {
   tab: DocumentTab;
   state: EditorState;
   sync: DocumentSync | null;
-  outline: OutlineSnapshot;
-  geometryRegistry: WidgetGeometryRegistry;
   documentAnchor: number;
 }
 
@@ -33,7 +34,8 @@ export interface AddDocumentSessionOptions {
   editorMode: EditorMode;
   editable?: boolean;
   sync?: DocumentSync | null;
-  deferTyporaGeometry?: boolean;
+  /** Stream large documents in lightweight source mode, then enable Atomic. */
+  deferPreview?: boolean;
 }
 
 export type CloseDecision = "save" | "discard" | "cancel";
@@ -41,12 +43,11 @@ export type CloseResult = "closed" | "needs-confirmation" | "cancelled" | "not-f
 
 export interface DocumentSessionManagerOptions {
   onTabsChange?: (tabs: readonly DocumentTab[], activeTabId: string | null) => void;
-  onOutlineChange?: (snapshot: OutlineSnapshot) => void;
+  onDocumentContentChange?: (session: DocumentSession) => void;
+  onOutlineChange?: (snapshot: AtomicOutlineSnapshot) => void;
   onSave?: (session: DocumentSession) => Promise<boolean>;
   onCloseDocument?: (documentId: string) => Promise<void>;
 }
-
-const EMPTY_OUTLINE: OutlineSnapshot = { items: [], activeId: null };
 
 export class DocumentSessionManager {
   private readonly sessions = new Map<string, DocumentSession>();
@@ -71,14 +72,10 @@ export class DocumentSessionManager {
     }
 
     const tab: DocumentTab = { ...options.tab, path: normalizedPath };
-    const geometryRegistry = new WidgetGeometryRegistry(tab.documentId);
     const session = {
       tab,
       state: null as unknown as EditorState,
       sync: options.sync ?? null,
-      outline: EMPTY_OUTLINE,
-      geometryRegistry,
-      deferTyporaGeometry: options.deferTyporaGeometry,
       documentAnchor: 0,
     } satisfies DocumentSession;
 
@@ -88,10 +85,9 @@ export class DocumentSessionManager {
       documentId: tab.documentId,
       documentPath: tab.path ?? undefined,
       themeId: options.themeId,
-      editorMode: options.editorMode,
-      geometryRegistry,
+      editorMode: options.deferPreview ? "source" : options.editorMode,
+      onOutlineChange: this.options.onOutlineChange,
       onDocumentChange: (update) => this.handleDocumentChange(tab.id, update),
-      onOutlineChange: (outline) => this.handleOutlineChange(tab.id, outline),
     });
 
     this.sessions.set(tab.id, session);
@@ -126,9 +122,8 @@ export class DocumentSessionManager {
     const anchor = Math.min(target.documentAnchor, target.state.doc.length);
     this.view.dispatch({
       effects: EditorView.scrollIntoView(anchor, { y: "start" }),
-      annotations: Transaction.addToHistory.of(false),
+      annotations: withoutHistory,
     });
-    this.options.onOutlineChange?.(target.outline);
     this.view.requestMeasure();
     this.emitTabs();
     return true;
@@ -146,7 +141,6 @@ export class DocumentSessionManager {
 
     await session.sync?.dispose();
     await this.options.onCloseDocument?.(session.tab.documentId);
-    session.geometryRegistry.dispose();
     const index = this.order.indexOf(tabId);
     this.sessions.delete(tabId);
     this.order = this.order.filter((id) => id !== tabId);
@@ -192,7 +186,7 @@ export class DocumentSessionManager {
       session.state = this.view.state;
       this.view.dispatch({
         effects: EditorView.scrollIntoView(session.documentAnchor, { y: "start" }),
-        annotations: Transaction.addToHistory.of(false),
+        annotations: withoutHistory,
       });
     }
     this.emitTabs();
@@ -213,18 +207,38 @@ export class DocumentSessionManager {
 
   setTheme(theme: ThemeId): void {
     this.captureActiveState();
+    const active = this.activeId ? this.sessions.get(this.activeId) : null;
     for (const session of this.sessions.values()) {
+      if (session === active) continue;
       session.state = setEditorStateTheme(session.state, theme);
     }
-    this.restoreActiveState();
+    if (!active) return;
+    if (!this.isViewBoundTo(active)) {
+      active.state = setEditorStateTheme(active.state, theme);
+      this.view.setState(active.state);
+    }
+    setEditorTheme(this.view, theme);
+    active.state = this.view.state;
+    this.view.requestMeasure();
   }
 
   setEditorMode(mode: EditorMode): void {
     this.captureActiveState();
+    const active = this.activeId ? this.sessions.get(this.activeId) : null;
     for (const session of this.sessions.values()) {
+      if (session === active) continue;
       session.state = setEditorStateMode(session.state, mode);
     }
-    this.restoreActiveState();
+    if (!active) return;
+
+    if (!this.isViewBoundTo(active)) {
+      active.state = setEditorStateMode(active.state, mode);
+      this.view.setState(active.state);
+    } else {
+      reconfigureEditorMode(this.view, mode);
+      active.state = this.view.state;
+    }
+    this.view.requestMeasure();
   }
 
   setLoading(tabId: string, loading: DocumentTab["loading"]): void {
@@ -240,7 +254,7 @@ export class DocumentSessionManager {
         anchor: Math.min(Math.max(0, anchor), length),
         head: Math.min(Math.max(0, head), length),
       },
-      annotations: Transaction.addToHistory.of(false),
+      annotations: withoutHistory,
     }).state;
     session.documentAnchor = Math.min(Math.max(0, documentAnchor), length);
     if (this.activeId === tabId) {
@@ -248,7 +262,7 @@ export class DocumentSessionManager {
       session.state = this.view.state;
       this.view.dispatch({
         effects: EditorView.scrollIntoView(session.documentAnchor, { y: "start" }),
-        annotations: Transaction.addToHistory.of(false),
+        annotations: withoutHistory,
       });
     }
   }
@@ -259,7 +273,7 @@ export class DocumentSessionManager {
     const state = this.activeId === tabId ? this.view.state : session.state;
     const transaction = state.update({
       changes: { from: state.doc.length, insert: text },
-      annotations: [documentLoad.of(true), Transaction.addToHistory.of(false)],
+      annotations: [documentLoad.of(true), withoutHistory],
     });
     session.state = transaction.state;
     if (this.activeId === tabId) this.view.dispatch(transaction);
@@ -268,10 +282,7 @@ export class DocumentSessionManager {
   finishLoading(tabId: string, mode: EditorMode): void {
     const session = this.require(tabId);
     const state = this.activeId === tabId ? this.view.state : session.state;
-    session.state = setEditorStateEditable(
-      enableEditorStateGeometry(state, mode),
-      true,
-    );
+    session.state = setEditorStateEditable(setEditorStateMode(state, mode), true);
     session.tab.loading = "idle";
     if (this.activeId === tabId) {
       this.view.setState(session.state);
@@ -344,7 +355,6 @@ export class DocumentSessionManager {
     for (const session of this.sessions.values()) {
       await session.sync?.dispose();
       if (closeBackend) await this.options.onCloseDocument?.(session.tab.documentId);
-      session.geometryRegistry.dispose();
     }
     this.sessions.clear();
     this.order = [];
@@ -359,19 +369,14 @@ export class DocumentSessionManager {
     if (
       this.activeId !== tabId ||
       this.view.state !== update.state ||
-      update.state.facet(documentContextFacet).documentId !== session.tab.documentId
+      update.state.facet(atomicDocumentContextFacet).documentId !== session.tab.documentId
     ) return;
     session.state = update.state;
+    const becameDirty = !session.tab.dirty;
     session.tab.dirty = true;
     session.sync?.push(update);
-    this.emitTabs();
-  }
-
-  private handleOutlineChange(tabId: string, outline: OutlineSnapshot): void {
-    const session = this.sessions.get(tabId);
-    if (!session) return;
-    session.outline = outline;
-    if (this.activeId === tabId) this.options.onOutlineChange?.(outline);
+    this.options.onDocumentContentChange?.(session);
+    if (becameDirty) this.emitTabs();
   }
 
   private captureActiveState(): void {
@@ -414,7 +419,7 @@ export class DocumentSessionManager {
   }
 
   private isViewBoundTo(session: DocumentSession): boolean {
-    return this.view.state.facet(documentContextFacet).documentId === session.tab.documentId;
+    return this.view.state.facet(atomicDocumentContextFacet).documentId === session.tab.documentId;
   }
 
   private emitTabs(): void {

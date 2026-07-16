@@ -8,13 +8,18 @@ import {
   watch,
 } from "vue";
 import type { EditorView } from "@codemirror/view";
+import {
+  scrollToAtomicOutlineItem,
+  chooseAndInsertImages,
+  type AtomicOutlineItem,
+  type AtomicOutlineSnapshot,
+} from "@zphyr/atomic-editor";
 import { redo, undo } from "@codemirror/commands";
+import { NButton } from "naive-ui";
 import SidebarPanel from "./SidebarPanel.vue";
 import {
   createEditor,
-} from "../editor/create-editor";
-import { scrollToOutlineItem, type OutlineItem } from "../editor/typora-mode/outline";
-import { runOrDeferWidgetUpdate } from "../editor/typora-mode/composition-guard";
+} from "../editor/core/create-editor";
 import {
   chooseAndOpenMarkdownFile,
   chooseMarkdownSavePath,
@@ -33,7 +38,7 @@ import {
   type Unlisten,
 } from "../editor/files/tauri-files";
 import { createDocumentSync } from "../editor/sync/tauri-sync";
-import type { DocumentSync, SyncState } from "../editor/sync/types";
+import type { SyncState } from "../editor/sync/types";
 import { useUiStore } from "../stores/ui";
 import {
   copyWorkspacePath,
@@ -47,11 +52,7 @@ import {
   showWorkspaceEntryProperties,
   type WorkspaceTreeEvent,
 } from "../workspace/tauri-workspace";
-import {
-  showWorkspaceNodeMenu,
-  workspaceNodeFromFilePath,
-  type WorkspaceMenuAction,
-} from "../workspace/context-menu";
+import { workspaceNodeFromFilePath, type WorkspaceMenuAction } from "../workspace/context-menu";
 import {
   DocumentSessionManager,
   normalizeDocumentPath,
@@ -75,17 +76,21 @@ import {
   type AppCommandId,
 } from "../commands/registry";
 import { requestAppInput } from "../ui/input-dialog";
+import { chooseUi, confirmUi, messageUi } from "../ui/feedback";
+import { listenForNativeImageDrops } from "../editor/atomic-platform";
 
 const host = useTemplateRef<HTMLDivElement>("host");
 const pane = useTemplateRef<HTMLElement>("pane");
 const editorView = shallowRef<EditorView>();
-let documentSync: DocumentSync | undefined;
+const outlineItems = shallowRef<readonly AtomicOutlineItem[]>([]);
+const activeOutlineId = shallowRef<string | null>(null);
 let currentDocumentId = "welcome";
 let currentPath: string | undefined;
 let sessionManager: DocumentSessionManager | undefined;
 let busy = false;
 let unlistenExternalChanges: Unlisten | undefined;
 let unlistenNativeCommands: Unlisten | undefined;
+let unlistenImageDrops: Unlisten | undefined;
 const commandDisposers: Array<() => void> = [];
 const ui = useUiStore();
 const scrollActivityTimers = new Map<HTMLElement, number>();
@@ -96,58 +101,23 @@ let pendingSidebarWidth: number | undefined;
 let resizeFrame = 0;
 let sessionPersistenceTimer = 0;
 let sessionPersistenceQueue: Promise<unknown> = Promise.resolve();
+let autoSaveQueue: Promise<unknown> = Promise.resolve();
 let isShuttingDown = false;
-
-const starterDocument = `# 欢迎使用 zphyr
-
-这是一个以 **Markdown 为唯一内容源** 的桌面编辑器内核。
-
-将光标移出 *强调文本* 或 [项目主页](https://example.com) 后，语法标记会自动隐藏；光标进入对应范围时，源码会恢复显示。
-
-## 编辑器验证项
-
-- 标题、粗体和斜体的动态标记
-- 链接的富文本 / 源码双态
-- 行内代码与可视化编辑的围栏代码块
-- 行内公式 $E = mc^2$ 与块公式
-- Markdown 表格、Mermaid、HTML 预览、脚注和大纲
-- 中文输入法组合输入保护
-- CodeMirror 增量解析与视口 Decoration
-- 32ms 合并的前后端文本增量
-
-\`\`\`ts
-const message = "CodeMirror 只保存 Markdown 源码"
-console.log(message)
-\`\`\`
-
-$$
-\\int_0^1 x^2 \\, dx = \\frac{1}{3}
-$$
-
-| 功能 | 状态 |
-| :--- | ---: |
-| 表格 | 可视化 |
-| 大纲 | 增量 |
-
-\`\`\`mermaid
-graph TD
-  A[Markdown] --> B[CodeMirror]
-  B --> C[Typora Mode]
-\`\`\`
-
-<div class="note-preview">HTML 块会在离开源码后安全预览。</div>
-
-脚注引用示例[^note]
-
-[^note]: 这是一个脚注定义。
-
-请直接在这里输入中文、Emoji 🎉，并测试撤销、复制和粘贴。
-`;
 
 watch(
   () => ui.themeId,
-  (themeId) => {
+  async (themeId) => {
     sessionManager?.setTheme(themeId);
+    await nextTick();
+    requestEditorLayoutMeasure();
+  },
+);
+
+watch(
+  () => [ui.fontFamily, ui.fontSize, ui.documentZoom],
+  async () => {
+    await nextTick();
+    requestEditorLayoutMeasure();
   },
 );
 
@@ -169,18 +139,27 @@ watch(
 watch(
   () => [
     ui.workspaceRoot,
+    ui.colorMode,
+    ui.lightThemeId,
+    ui.darkThemeId,
     ui.themeId,
     ui.fontFamily,
+    ui.fontSize,
+    ui.documentZoom,
+    ui.enableModWheelZoom,
     ui.editorMode,
     ui.sidebarVisible,
-    ui.restoreLastSession,
-    ui.defaultOpenDirectory,
+    ui.showSidebarOnStartup,
+    ui.startupBehavior,
+    ui.startupDirectory,
+    ui.autoSaveOnTabSwitch,
+    ui.autoSaveOnWindowBlur,
   ],
   () => scheduleSessionPersistence(),
 );
 
 function scheduleSessionPersistence(delay = 1_200): void {
-  if (!isDesktopRuntime() || !ui.restoreLastSession || isShuttingDown) return;
+  if (!isDesktopRuntime() || isShuttingDown) return;
   if (sessionPersistenceTimer) window.clearTimeout(sessionPersistenceTimer);
   sessionPersistenceTimer = window.setTimeout(() => {
     sessionPersistenceTimer = 0;
@@ -192,28 +171,31 @@ function scheduleSessionPersistence(delay = 1_200): void {
 
 function queueSessionPersistence(): Promise<unknown> {
   const manager = sessionManager;
-  if (!manager || !isDesktopRuntime() || !ui.restoreLastSession) {
+  if (!manager || !isDesktopRuntime()) {
     return sessionPersistenceQueue;
   }
   const captured = captureDocumentSessions(manager);
   const workspace = ui.workspaceRoot;
   const settings = {
-    theme: ui.themeId,
+    colorMode: ui.colorMode,
+    lightTheme: ui.lightThemeId,
+    darkTheme: ui.darkThemeId,
     fontFamily: ui.fontFamily,
+    fontSize: ui.fontSize,
+    documentZoom: ui.documentZoom,
+    enableModWheelZoom: ui.enableModWheelZoom,
     defaultEditorMode: ui.editorMode,
     sidebarVisible: ui.sidebarVisible,
-    restoreLastSession: ui.restoreLastSession,
-    defaultOpenDirectory: ui.defaultOpenDirectory,
+    showSidebarOnStartup: ui.showSidebarOnStartup,
+    startupBehavior: ui.startupBehavior,
+    startupDirectory: ui.startupDirectory,
+    autoSaveOnTabSwitch: ui.autoSaveOnTabSwitch,
+    autoSaveOnWindowBlur: ui.autoSaveOnWindowBlur,
   };
   sessionPersistenceQueue = sessionPersistenceQueue
     .catch(() => undefined)
     .then(() => persistDocumentSessions(manager, workspace, settings, captured));
   return sessionPersistenceQueue;
-}
-
-function goToOutlineItem(item: OutlineItem): void {
-  if (!editorView.value) return;
-  scrollToOutlineItem(editorView.value, item);
 }
 
 function handleScrollActivity(event: Event): void {
@@ -232,9 +214,16 @@ function handleScrollActivity(event: Event): void {
 }
 
 function requestEditorLayoutMeasure(): void {
-  if (!editorView.value) return;
-  const view = editorView.value;
-  runOrDeferWidgetUpdate(view, () => view.requestMeasure());
+  editorView.value?.requestMeasure();
+}
+
+function updateOutline(snapshot: AtomicOutlineSnapshot): void {
+  outlineItems.value = snapshot.items;
+  activeOutlineId.value = snapshot.activeId;
+}
+
+function selectOutlineItem(item: AtomicOutlineItem): void {
+  if (editorView.value) scrollToAtomicOutlineItem(editorView.value, item);
 }
 
 function applyPendingSidebarWidth(): void {
@@ -301,7 +290,7 @@ function handleAssetError(event: Event): void {
 async function initializeWelcome(): Promise<void> {
   const sync = await createDocumentSync({
     documentId: currentDocumentId,
-    initialText: starterDocument,
+    initialText: "",
     onSyncStateChange: reportSyncState,
   });
   sessionManager?.add({
@@ -315,7 +304,7 @@ async function initializeWelcome(): Promise<void> {
       externalConflict: false,
       loading: "idle",
     },
-    document: starterDocument,
+    document: "",
     themeId: ui.themeId,
     editorMode: ui.editorMode,
     sync,
@@ -324,27 +313,45 @@ async function initializeWelcome(): Promise<void> {
   editorView.value?.focus();
 }
 
-async function restoreLastSession(): Promise<boolean> {
-  if (!isDesktopRuntime() || !ui.restoreLastSession) return false;
+async function restoreConfiguredSession(): Promise<boolean> {
+  if (!isDesktopRuntime()) return false;
   const persisted = await readPersistedDocumentSessions();
-  if (!persisted || persisted.tabs.length === 0) return false;
+  if (!persisted) return false;
 
-  ui.themeId = persisted.ui.theme;
+  ui.colorMode = persisted.ui.colorMode;
+  ui.lightThemeId = persisted.ui.lightTheme;
+  ui.darkThemeId = persisted.ui.darkTheme;
   ui.fontFamily = persisted.ui.fontFamily;
+  ui.fontSize = persisted.ui.fontSize;
+  ui.documentZoom = persisted.ui.documentZoom;
+  ui.enableModWheelZoom = persisted.ui.enableModWheelZoom;
   ui.editorMode = persisted.ui.defaultEditorMode;
-  ui.sidebarVisible = persisted.ui.sidebarVisible;
-  ui.restoreLastSession = persisted.ui.restoreLastSession;
-  ui.defaultOpenDirectory = persisted.ui.defaultOpenDirectory ?? null;
-  ui.workspaceRoot = persisted.workspace;
+  ui.showSidebarOnStartup = persisted.ui.showSidebarOnStartup;
+  ui.sidebarVisible = persisted.ui.showSidebarOnStartup;
+  ui.startupBehavior = persisted.ui.startupBehavior;
+  ui.startupDirectory = persisted.ui.startupDirectory;
+  ui.autoSaveOnTabSwitch = persisted.ui.autoSaveOnTabSwitch;
+  ui.autoSaveOnWindowBlur = persisted.ui.autoSaveOnWindowBlur;
+
+  if (ui.startupBehavior === "new-file") return false;
+  if (ui.startupBehavior === "specific-directory") {
+    ui.workspaceRoot = ui.startupDirectory;
+    return false;
+  }
+  if (persisted.tabs.length === 0) return false;
+  ui.workspaceRoot = ui.startupBehavior === "last-workspace-files" ? persisted.workspace : null;
 
   const tabsById = new Map(persisted.tabs.map((tab) => [tab.id, tab]));
   const draftsByTab = new Map(persisted.drafts.map((draft) => [draft.tabId, draft]));
-  for (const tabId of persisted.tabOrder) {
+  const order = ui.startupBehavior === "last-file"
+    ? [persisted.activeTabId ?? persisted.tabOrder.at(-1)].filter((id): id is string => Boolean(id))
+    : persisted.tabOrder;
+  for (const tabId of order) {
     const tab = tabsById.get(tabId);
     if (!tab) continue;
     await restorePersistedTab(tab, draftsByTab.get(tabId));
   }
-  if (persisted.activeTabId) activateTab(persisted.activeTabId);
+  if (persisted.activeTabId && order.includes(persisted.activeTabId)) await activateTab(persisted.activeTabId, false);
   return sessionManager?.tabOrder().length !== 0;
 }
 
@@ -434,7 +441,7 @@ async function restorePersistedTab(
     },
     document: "",
     editable: false,
-    deferTyporaGeometry: true,
+    deferPreview: true,
     themeId: ui.themeId,
     editorMode: ui.editorMode,
     sync,
@@ -456,14 +463,63 @@ function syncActiveSession(): void {
   const session = sessionManager?.activeSession();
   currentDocumentId = session?.tab.documentId ?? "welcome";
   currentPath = session?.tab.path ?? undefined;
-  documentSync = session?.sync ?? undefined;
   ui.activeCharacterCount = session?.state.doc.length ?? 0;
 }
 
-function activateTab(tabId: string): void {
+async function autoSaveSession(session: DocumentSession): Promise<boolean> {
+  if (!session.tab.dirty) return true;
+  if (!session.tab.path) {
+    await queueSessionPersistence();
+    ui.statusText = "未命名文档已保存恢复草稿";
+    return true;
+  }
+  if (session.tab.externalConflict) {
+    ui.statusText = "检测到外部修改，已保留恢复草稿";
+    await queueSessionPersistence();
+    return false;
+  }
+  const savedDocument = session.state.doc;
+  try {
+    await session.sync?.flush();
+    await saveDocument(session.tab.documentId, session.tab.path);
+    if (session.state.doc === savedDocument) sessionManager?.markSaved(session.tab.id, session.tab.path, "UTF-8");
+    ui.statusText = session.state.doc === savedDocument ? "已自动保存" : "已保存较早版本，仍有未保存修改";
+    return true;
+  } catch (error) {
+    console.error("Automatic save failed", error);
+    ui.statusText = "自动保存失败，已保留恢复草稿";
+    messageUi("error", "自动保存失败，修改仍保留在恢复草稿中");
+    await queueSessionPersistence();
+    return false;
+  }
+}
+
+function enqueueAutoSave(session: DocumentSession): Promise<unknown> {
+  autoSaveQueue = autoSaveQueue.catch(() => undefined).then(() => autoSaveSession(session));
+  return autoSaveQueue;
+}
+
+async function activateTab(tabId: string, autoSave = true): Promise<void> {
+  const current = sessionManager?.activeSession();
+  if (autoSave && ui.autoSaveOnTabSwitch && current && current.tab.id !== tabId) {
+    await enqueueAutoSave(current);
+  }
   if (!sessionManager?.switchTo(tabId)) return;
   syncActiveSession();
   editorView.value?.focus();
+}
+
+function handleWindowBlur(): void {
+  const session = sessionManager?.activeSession();
+  if (ui.autoSaveOnWindowBlur && session) void enqueueAutoSave(session);
+}
+
+function handleDocumentWheel(event: WheelEvent): void {
+  if (!ui.enableModWheelZoom || (!event.metaKey && !event.ctrlKey)) return;
+  event.preventDefault();
+  const direction = event.deltaY > 0 ? -10 : 10;
+  ui.documentZoom = Math.min(200, Math.max(50, ui.documentZoom + direction));
+  requestEditorLayoutMeasure();
 }
 
 async function newFile(): Promise<void> {
@@ -502,7 +558,7 @@ async function openFile(): Promise<void> {
   }
   let metadata: OpenDocumentMetadata | undefined;
   try {
-    metadata = await chooseAndOpenMarkdownFile(ui.defaultOpenDirectory ?? undefined);
+    metadata = await chooseAndOpenMarkdownFile(ui.startupDirectory ?? undefined);
     if (!metadata) return;
     busy = true;
     if (await loadOpenedDocument(metadata)) {
@@ -587,7 +643,7 @@ async function runTabNodeAction(
       });
       ui.selectedTreePath = renamed.path;
     } else if (action === "delete") {
-      if (!window.confirm(`确定将“${node.name}”移入系统废纸篓吗？`)) return;
+      if (!await confirmUi({ title: "删除文件", content: `确定将“${node.name}”移入系统废纸篓吗？`, confirmText: "删除", danger: true })) return;
       await deleteWorkspaceEntry(node.path);
       await handleWorkspaceTreeEvent({
         kind: "remove",
@@ -606,15 +662,18 @@ async function runTabNodeAction(
   }
 }
 
-async function showTabContextMenu(event: MouseEvent, tab: DocumentTab): Promise<void> {
-  event.preventDefault();
+async function runTabContextAction(action: WorkspaceMenuAction | "close", tab: DocumentTab): Promise<void> {
+  if (action === "close") {
+    await closeTab(tab.id);
+    return;
+  }
   if (!tab.path) {
     ui.statusText = "请先保存文档，再使用文件菜单";
     return;
   }
-  activateTab(tab.id);
+  await activateTab(tab.id);
   const node = workspaceNodeFromFilePath(tab.path);
-  await showWorkspaceNodeMenu(node, runTabNodeAction);
+  await runTabNodeAction(action, node);
 }
 
 async function handleWorkspaceTreeEvent(event: WorkspaceTreeEvent): Promise<void> {
@@ -649,7 +708,7 @@ async function handleWorkspaceTreeEvent(event: WorkspaceTreeEvent): Promise<void
 
 async function reloadFile(): Promise<void> {
   if (busy || !currentPath || !isDesktopRuntime()) return;
-  if (ui.isDirty && !window.confirm("文件已在外部修改。重新载入会丢弃当前未保存内容，是否继续？")) {
+  if (ui.isDirty && !await confirmUi({ title: "重新载入文件", content: "文件已在外部修改。重新载入会丢弃当前未保存内容，是否继续？", confirmText: "重新载入", danger: true })) {
     return;
   }
 
@@ -702,7 +761,7 @@ async function loadOpenedDocument(metadata: OpenDocumentMetadata): Promise<boole
     },
     document: "",
     editable: false,
-    deferTyporaGeometry: true,
+    deferPreview: true,
     themeId: ui.themeId,
     editorMode: ui.editorMode,
     sync,
@@ -743,7 +802,7 @@ async function saveSession(session: DocumentSession, saveAs: boolean): Promise<b
   try {
     if (
       session.tab.externalConflict &&
-      !window.confirm("文件已被其他程序修改。继续保存将覆盖外部更改，是否继续？")
+      !await confirmUi({ title: "覆盖外部修改", content: "文件已被其他程序修改。继续保存将覆盖外部更改，是否继续？", confirmText: "覆盖保存", danger: true })
     ) {
       return false;
     }
@@ -779,13 +838,11 @@ async function closeTab(tabId: string): Promise<void> {
   if (!session) return;
   let decision: "save" | "discard" | "cancel" | undefined;
   if (session.tab.dirty) {
-    if (window.confirm(`保存对“${session.tab.title}”的更改吗？`)) {
-      decision = "save";
-    } else if (window.confirm("不保存并关闭该标签？")) {
-      decision = "discard";
-    } else {
-      decision = "cancel";
-    }
+    decision = await chooseUi("关闭文档", `保存对“${session.tab.title}”的更改吗？`, [
+      { value: "save", label: "保存", type: "primary" },
+      { value: "discard", label: "不保存", type: "error" },
+      { value: "cancel", label: "取消" },
+    ]) ?? "cancel";
   }
   const result = await sessionManager?.close(tabId, decision);
   syncActiveSession();
@@ -820,6 +877,9 @@ function registerCommands(): void {
     }),
     appCommands.register("edit.redo", () => {
       if (editorView.value) redo(editorView.value);
+    }),
+    appCommands.register("edit.insertImage", async () => {
+      if (editorView.value) await chooseAndInsertImages(editorView.value);
     }),
     appCommands.register("view.toggleSidebar", ui.toggleSidebar),
     appCommands.register("view.toggleTheme", ui.toggleTheme),
@@ -870,9 +930,9 @@ function installScrollTestHarness(): void {
         },
         document: "",
         editable: false,
-        deferTyporaGeometry: true,
+        deferPreview: true,
         themeId: ui.themeId,
-        editorMode: "typora",
+        editorMode: "wysiwyg",
         sync,
       });
       const block = [
@@ -920,9 +980,8 @@ function installScrollTestHarness(): void {
         loaded += chunk.length;
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       }
-      manager.finishLoading(tabId, "typora");
+      manager.finishLoading(tabId, "wysiwyg");
       manager.restorePosition(tabId, 0, 0, 0);
-      window.__ZZYPHYR_PERFORMANCE__?.clear();
       window.__ZPHYR_TRANSACTION_AUDIT__!.transactions = 0;
       return view.state.doc.length;
     },
@@ -941,11 +1000,19 @@ function installScrollTestHarness(): void {
       return view.coordsAtPos(Math.min(position, view.state.doc.length))?.top ?? null;
     },
     async typeSamples(count) {
+      const samples: number[] = [];
       for (let index = 0; index < count; index += 1) {
         const position = Math.min(view.state.doc.length, view.viewport.from + index);
+        const started = performance.now();
         view.dispatch({ changes: { from: position, insert: "x" }, userEvent: "input.type" });
+        samples.push(performance.now() - started);
         await Promise.resolve();
       }
+      samples.sort((a, b) => a - b);
+      return {
+        p95Ms: samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.95))] ?? 0,
+        samples,
+      };
     },
     async toggleTheme() {
       await appCommands.execute("view.toggleTheme");
@@ -960,16 +1027,18 @@ onMounted(async () => {
     document: "",
     themeId: ui.themeId,
     editorMode: "source",
+    onOutlineChange: updateOutline,
   });
   sessionManager = new DocumentSessionManager(editorView.value, {
+    onOutlineChange: updateOutline,
     onTabsChange(tabs, activeTabId) {
       ui.setDocumentTabs(tabs, activeTabId);
       syncActiveSession();
       scheduleSessionPersistence();
     },
-    onOutlineChange(snapshot) {
-      ui.outlineItems = snapshot.items;
-      ui.activeOutlineId = snapshot.activeId;
+    onDocumentContentChange(session) {
+      ui.activeCharacterCount = session.state.doc.length;
+      scheduleSessionPersistence();
     },
     onSave: (session) => saveSession(session, false),
     onCloseDocument: async (documentId) => {
@@ -978,10 +1047,15 @@ onMounted(async () => {
   });
   registerCommands();
   window.addEventListener("keydown", handleGlobalShortcut);
+  window.addEventListener("blur", handleWindowBlur);
   window.addEventListener("zphyr-asset-error", handleAssetError);
   unlistenExternalChanges = await listenForExternalDocumentChanges(handleExternalChange);
   unlistenNativeCommands = await listenForNativeCommands();
-  const restored = await restoreLastSession().catch((error) => {
+  unlistenImageDrops = await listenForNativeImageDrops(editorView.value).catch((error) => {
+    console.error("Failed to install native image drop listener", error);
+    return undefined;
+  });
+  const restored = await restoreConfiguredSession().catch((error) => {
     console.error("Failed to restore app session", error);
     return false;
   });
@@ -998,13 +1072,16 @@ onBeforeUnmount(() => {
     sessionPersistenceTimer = 0;
   }
   window.removeEventListener("keydown", handleGlobalShortcut);
+  window.removeEventListener("blur", handleWindowBlur);
   window.removeEventListener("zphyr-asset-error", handleAssetError);
   unlistenExternalChanges?.();
   unlistenExternalChanges = undefined;
   unlistenNativeCommands?.();
   unlistenNativeCommands = undefined;
+  unlistenImageDrops?.();
+  unlistenImageDrops = undefined;
   for (const dispose of commandDisposers.splice(0)) dispose();
-  if (sessionManager && isDesktopRuntime() && ui.restoreLastSession) {
+  if (sessionManager && isDesktopRuntime()) {
     const manager = sessionManager;
     void queueSessionPersistence()
       .catch((error) => console.error("Failed to persist app session", error))
@@ -1012,7 +1089,6 @@ onBeforeUnmount(() => {
   } else {
     void sessionManager?.dispose(false);
   }
-  documentSync = undefined;
   sessionManager = undefined;
   editorView.value?.destroy();
   editorView.value = undefined;
@@ -1031,7 +1107,7 @@ defineExpose({
   newFile,
   activateTab,
   closeTab,
-  showTabContextMenu,
+  runTabContextAction,
 });
 </script>
 
@@ -1042,10 +1118,13 @@ defineExpose({
     :class="{ 'is-sidebar-visible': ui.sidebarVisible }"
     :style="{ '--sidebar-width': `${ui.sidebarWidth}px` }"
     @scroll.capture="handleScrollActivity"
+    @wheel="handleDocumentWheel"
   >
     <SidebarPanel
+      :outline-items="outlineItems"
+      :active-outline-id="activeOutlineId"
       @open-markdown="openWorkspaceMarkdown"
-      @select-outline="goToOutlineItem"
+      @select-outline="selectOutlineItem"
       @workspace-event="handleWorkspaceTreeEvent"
     />
     <div
@@ -1063,17 +1142,17 @@ defineExpose({
       @pointercancel="finishSidebarResize"
       @keydown="handleSidebarResizeKeydown"
     ></div>
-    <button
+    <NButton
       v-if="ui.sidebarVisible"
-      type="button"
+      quaternary
       class="sidebar-backdrop"
       aria-label="关闭侧栏"
       @click="ui.closeSidebar"
-    ></button>
+    />
     <div class="editor-surface">
       <div ref="host" class="editor-host" aria-label="Markdown 编辑器" />
       <footer class="statusbar" aria-label="文档状态" aria-live="polite">
-        <span>{{ ui.editorMode === "typora" ? "所见即所得" : "源码" }}</span>
+        <span>{{ ui.editorMode === "wysiwyg" ? "所见即所得" : "源码" }}</span>
         <span>{{ ui.activeCharacterCount.toLocaleString() }} 字符</span>
       </footer>
     </div>

@@ -1,0 +1,74 @@
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            platform: macos-latest
+            args: --target aarch64-apple-darwin --bundles dmg
+            rust-targets: aarch64-apple-darwin
+          - name: macOS Intel
+            platform: macos-latest
+            args: --target x86_64-apple-darwin --bundles dmg
+            rust-targets: x86_64-apple-darwin
+          - name: Windows x64
+            platform: windows-latest
+            args: --target x86_64-pc-windows-msvc --bundles nsis,msi
+            rust-targets: x86_64-pc-windows-msvc
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+
+      - name: Cache Rust build output
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build and publish installers
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: Zphyr v__VERSION__
+          releaseBody: |
+            Zphyr v__VERSION__ 正式版。
+
+            请在 Assets 中下载对应平台安装包：
+            - macOS Apple Silicon：aarch64 DMG
+            - macOS Intel：x64 DMG
+            - Windows x64：NSIS setup EXE 或 MSI
+
+            当前安装包未使用商业代码签名证书。macOS 首次启动可能需要在“隐私与安全性”中允许打开；Windows 可能显示 SmartScreen 提示。
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}

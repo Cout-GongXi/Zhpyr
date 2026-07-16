@@ -23,12 +23,11 @@ describe("phase five workspace tree", () => {
   it("stores workspace navigation metadata without Markdown content", () => {
     const ui = useUiStore();
 
-    ui.sidebarTab = "outline";
     ui.workspaceRoot = "/workspace";
     ui.expandedDirectories = ["/workspace/docs"];
     ui.selectedTreePath = "/workspace/docs/note.md";
 
-    expect(ui.sidebarTab).toBe("outline");
+    expect(ui.workspaceRoot).toBe("/workspace");
     expect(ui.expandedDirectories).toEqual(["/workspace/docs"]);
     expect("document" in ui).toBe(false);
     expect("markdown" in ui).toBe(false);
@@ -59,7 +58,8 @@ describe("phase five workspace tree", () => {
     expect(pane).toContain("openWorkspaceMarkdown");
     expect(pane).toContain("normalizeDocumentPath(path)");
     expect(pane).toContain("activateTab(existing.id)");
-    expect(pane).toContain("不保存并关闭该标签");
+    expect(pane).toContain('{ value: "discard", label: "不保存"');
+    expect(pane).toContain("chooseUi(\"关闭文档\"");
     expect(pane).toContain("streamDocumentChunks");
     expect(pane).toContain("relocateDocumentPath");
   });
@@ -67,11 +67,12 @@ describe("phase five workspace tree", () => {
   it("gives saved tabs the same Markdown file menu as the workspace tree", () => {
     const pane = readSource("src/components/EditorPane.vue");
     const tabs = readSource("src/components/DocumentTabBar.vue");
-    const menu = readSource("src/workspace/context-menu.ts");
+    const sidebar = readSource("src/components/SidebarPanel.vue");
 
     expect(tabs).toContain("tabMenu");
-    expect(pane).toContain("showTabContextMenu");
-    expect(pane).toContain("showWorkspaceNodeMenu(node, runTabNodeAction)");
+    expect(tabs).toContain("<NDropdown");
+    expect(pane).toContain("runTabContextAction");
+    expect(pane).toContain("runTabNodeAction(action, node)");
     for (const label of [
       "打开",
       "在新窗口中打开",
@@ -84,7 +85,7 @@ describe("phase five workspace tree", () => {
       "复制文件路径",
       "打开文件位置",
     ]) {
-      expect(menu).toContain(label);
+      expect(`${tabs}\n${sidebar}`).toContain(label);
     }
 
     expect(workspaceNodeFromFilePath("/notes/demo.md")).toMatchObject({

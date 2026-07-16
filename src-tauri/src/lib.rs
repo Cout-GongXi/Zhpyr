@@ -11,6 +11,31 @@ use tauri::{Emitter, Manager};
 use workspace::{WorkspaceNode, WorkspaceRoot, WorkspaceService};
 
 #[tauri::command]
+fn import_image_file(
+    document_id: String,
+    path: String,
+    assets: tauri::State<'_, AssetService>,
+    documents: tauri::State<'_, DocumentManager>,
+) -> Result<AssetMutation, String> {
+    assets
+        .import_file(&documents, &document_id, &path)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn import_image_bytes(
+    document_id: String,
+    bytes: Vec<u8>,
+    file_name: String,
+    assets: tauri::State<'_, AssetService>,
+    documents: tauri::State<'_, DocumentManager>,
+) -> Result<AssetMutation, String> {
+    assets
+        .import_bytes(&documents, &document_id, bytes, &file_name)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn reveal_document_asset(
     document_id: String,
     source: String,
@@ -468,6 +493,9 @@ pub fn run() {
             let redo = MenuItemBuilder::with_id("edit.redo", "重做")
                 .accelerator("CmdOrCtrl+Shift+Z")
                 .build(app)?;
+            let insert_image = MenuItemBuilder::with_id("edit.insertImage", "插入图片…")
+                .accelerator("CmdOrCtrl+Shift+I")
+                .build(app)?;
             let sidebar = MenuItemBuilder::with_id("view.toggleSidebar", "切换侧栏").build(app)?;
             let theme = MenuItemBuilder::with_id("view.toggleTheme", "切换主题").build(app)?;
             let source =
@@ -480,7 +508,12 @@ pub fn run() {
                 .items(&[&new_file, &open, &save, &save_as, &close_tab])
                 .build()?;
             let edit_menu = SubmenuBuilder::new(app, "编辑")
-                .items(&[&undo, &redo])
+                .items(&[&undo, &redo, &insert_image])
+                .separator()
+                .cut_with_text("剪切")
+                .copy_with_text("复制")
+                .paste_with_text("粘贴")
+                .select_all_with_text("全选")
                 .build()?;
             let view_menu = SubmenuBuilder::new(app, "视图")
                 .items(&[&sidebar, &theme, &source])
@@ -507,6 +540,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            import_image_file,
+            import_image_bytes,
             reveal_document_asset,
             copy_asset_to_assets,
             rename_document_asset,

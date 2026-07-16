@@ -1,29 +1,113 @@
 # Zphyr
 
-Zphyr 是一款面向 macOS 和 Windows 的桌面 Markdown 编辑器。项目使用 Tauri、Vue 3、CodeMirror 6 与 Rust Rope，以 Markdown 作为唯一可编辑内容源，在同一个编辑器状态中提供所见即所得和源码两种模式。
+<p align="center">
+  <img src="src-tauri/icons/icon.png" width="128" height="128" alt="Zphyr icon">
+</p>
 
-主要功能：
+<p align="center">
+  <strong>专注、快速、Markdown 原生的桌面写作工具</strong>
+</p>
 
-- 多标签编辑，每个标签独立保存正文、选择区、撤销历史、同步状态和冲突状态。
-- 标题、强调、链接、列表、引用、代码块、表格、图片、KaTeX、Mermaid、HTML、脚注和大纲。
-- 工作区文件树，以及新建、打开、保存、另存为、重命名、复制和删除文件。
-- 中文输入法组合输入保护、UTF-16 增量同步、Rust Rope 分块载入和原子保存。
-- dirty 草稿、标签顺序、工作区、文档位置和界面设置恢复。
-- 针对大文档和异步内容设计的固定几何与滚动稳定机制。
+<p align="center">
+  <a href="https://github.com/Cout-GongXi/Zhpyr/releases/latest">下载 v1.0.0</a>
+  ·
+  <a href="docs/architecture.md">架构说明</a>
+  ·
+  <a href="CHANGELOG.md">更新日志</a>
+</p>
 
-Zphyr 不使用 Electron、ProseMirror 或 Milkdown 作为编辑内核。
+Zphyr 是面向 macOS 与 Windows 的现代 Markdown 编辑器。它以 Markdown 作为唯一用户数据源，在同一个 CodeMirror 6 `EditorState` 中提供所见即所得与源码模式，并通过 Rust Rope 处理大文件、增量同步和原子保存。
 
-## Installation
+v1.0.0 完成了编辑内核的干净迁移：旧 CodeMirror WYSIWYG 实现已移除，仓库内维护的 Atomic Editor 成为唯一所见即所得核心。应用继续使用 Tauri 2、Vue 3 和 Naive UI，不引入 ProseMirror、Milkdown 或第二份文档状态。
 
-### 安装发行包
+## 下载
 
-macOS 用户打开对应架构的 `.dmg` 文件，将 `zphyr.app` 拖入 `Applications`。当前测试包使用临时签名且尚未经过 Apple 公证；首次启动时可能需要右键应用并选择“打开”，或前往“系统设置 → 隐私与安全性”允许启动。
+前往 [GitHub Releases](https://github.com/Cout-GongXi/Zhpyr/releases/latest) 下载对应平台安装包：
 
-Windows 用户安装对应的 Tauri 安装包，并确保系统已启用 WebView2。
+| 平台 | 安装包 | 架构 |
+| --- | --- | --- |
+| macOS | `.dmg` | Apple Silicon（aarch64） |
+| macOS | `.dmg` | Intel（x86_64） |
+| Windows | `-setup.exe` / `.msi` | x86_64 |
 
-### 从源码运行
+当前 v1.0.0 安装包没有商业代码签名证书：
 
-需要准备：
+- macOS 首次启动时，可能需要右键 Zphyr 选择“打开”，或在“系统设置 → 隐私与安全性”中允许启动。
+- Windows 可能显示 Microsoft Defender SmartScreen 提示，请确认安装包来自本仓库的正式 Release。
+- Windows 运行依赖 Microsoft Edge WebView2；受支持的现代 Windows 通常已预装。
+
+## 核心能力
+
+- **Markdown 原生**：Markdown 始终是唯一可编辑数据源，预览、表格、图片和代码块都由当前 transaction 派生。
+- **Atomic 所见即所得**：标题、强调、链接、列表、任务框、引用、脚注、表格、图片、数学公式、Mermaid 和安全 HTML 块在编辑面中直接呈现。
+- **源码/所见即所得无缝切换**：复用同一个编辑器状态、选择区与历史记录，切换后准确定位当前光标。
+- **大文件支持**：Rust Rope、UTF-16 增量同步、视口级 Decoration、渐进语法树与懒挂载 Widget 面向 10–20MiB Markdown。
+- **表格编辑**：固定宽度自动换行、列对齐、10×10 尺寸选择器、键盘导航、删除与完整撤销/重做。
+- **现代代码块**：140+ 按需加载语言、语言补全、主题化语法高亮和一键复制。
+- **图片资产工作流**：文件选择、拖放与剪贴板导入，支持居中预览、缩放以及 `assets/` 管理。
+- **工作区与多标签**：文件树、大纲、独立标签历史、冲突检测、dirty 草稿和会话恢复。
+- **主题与外观**：六套浅色/深色主题、系统字体、字号和独立文档缩放，Naive UI 控件随主题统一变化。
+- **桌面文件安全**：原子保存、外部变更检测、自动保存策略和未命名恢复草稿。
+
+## 编辑体验
+
+### 表格
+
+创建合法的 GFM Markdown 表格后，点击表格即可显示工具栏。工具栏支持调整总行列数、设置当前列左/中/右对齐以及删除整张表格。单元格长文本始终换行，不会产生横向滚动条。
+
+### 代码块
+
+普通 fenced code 顶部左侧可编辑语言，右侧按钮复制围栏内代码。输入语言前缀会显示候选；未知语言也可保留。语法颜色由当前 Zphyr 主题定义，Mermaid 围栏继续使用图表预览。
+
+### 图片
+
+通过“编辑 → 插入图片”、`Shift+Cmd/Ctrl+I`、拖放或剪贴板导入图片。保存过的文档会将资源写入相邻 `assets/` 目录；右键图片可缩放、重命名、移动、显示位置或复制到资产目录。
+
+### 大纲与脚注
+
+左侧大纲由 Atomic 增量文档索引生成，可跳转到任意标题。脚注引用与定义支持双向跳转，索引状态跟随各自标签页的不可变编辑器状态。
+
+## 快捷键
+
+| 功能 | macOS | Windows |
+| --- | --- | --- |
+| 新建文档 | `Cmd+N` | `Ctrl+N` |
+| 打开文档 | `Cmd+O` | `Ctrl+O` |
+| 保存 | `Cmd+S` | `Ctrl+S` |
+| 另存为 | `Cmd+Shift+S` | `Ctrl+Shift+S` |
+| 插入图片 | `Cmd+Shift+I` | `Ctrl+Shift+I` |
+| 关闭标签 | `Cmd+W` | `Ctrl+W` |
+| 撤销 | `Cmd+Z` | `Ctrl+Z` |
+| 重做 | `Cmd+Shift+Z` | `Ctrl+Shift+Z` |
+| 设置 | `Cmd+,` | `Ctrl+,` |
+
+系统剪切、复制、粘贴和全选使用平台标准快捷键。
+
+## 架构
+
+```text
+Tauri desktop shell
+├── Vue 3 + Naive UI       应用外壳、设置、文件树、标签与反馈
+├── CodeMirror 6           唯一 EditorState、选择区、历史与 transaction
+│   └── Atomic Editor      所见即所得、表格、代码、图片与富内容 Widget
+└── Rust core
+    ├── Rope document      10–20MiB 文本、UTF-16/revision 增量同步
+    ├── File services      分块读取、编码检测、原子保存与冲突检测
+    └── Asset services     本地图片读取、写入与文件操作
+```
+
+关键边界：
+
+- Vue 和 Pinia 只保存可序列化 UI/会话元数据，不保存第二份文档正文。
+- Atomic Widget 使用框架无关 DOM，不为每个表格或代码块创建 Vue 子应用。
+- 所有正文变更必须进入 CodeMirror transaction，再通过 UTF-16/revision 协议增量同步到 Rust Rope。
+- `packages/atomic-editor` 是仓库内维护的编辑内核；需求无法由其公开能力满足时，直接修改内核源码。
+
+更多细节见 [docs/architecture.md](docs/architecture.md) 与 [主题开发规范](docs/theme-authoring.md)。
+
+## 从源码运行
+
+### 环境要求
 
 - Node.js 22
 - 稳定版 Rust 工具链
@@ -31,7 +115,7 @@ Windows 用户安装对应的 Tauri 安装包，并确保系统已启用 WebView
 - Windows：Microsoft C++ Build Tools 与 WebView2
 
 ```bash
-git clone git@github.com:Cout-GongXi/Zhpyr.git
+git clone https://github.com/Cout-GongXi/Zhpyr.git
 cd Zhpyr
 npm ci
 npm run hooks:install
@@ -50,53 +134,28 @@ npm run tauri -- build
 npm run tauri -- build --bundles dmg
 ```
 
-## Usage
+Tauri 安装包必须在对应操作系统的原生环境中构建。仓库的 `v*` 标签发布工作流会在 macOS 和 Windows Runner 上并行完成正式构建。
 
-1. 启动 Zphyr 后，通过文件菜单或 `Ctrl/Cmd+O` 打开 Markdown 文件。
-2. 使用左侧“文件”面板选择工作目录，使用“大纲”在当前文档标题之间跳转。
-3. 代码块顶部左侧的语言输入框支持 `↑`、`↓`、`Enter` 和 `Esc`；复制图标位于右侧。Mermaid、公式、表格和 HTML 块使用稳定外框，超出空间的内容会自动缩放且不显示内部滚动条。
-4. 使用顶部标签栏切换文档；右键已保存标签可执行与文件树一致的文件操作，关闭未保存标签时可选择保存、放弃或取消。
-5. 通过右上角图标新建文档、切换侧栏、源码模式、主题或打开设置；设置中可以选择下次恢复上次文档或新建文档，并指定默认打开目录。
-6. 使用 `Ctrl/Cmd+S` 保存，使用 `Ctrl/Cmd+Shift+S` 另存为。
-7. 状态栏显示当前编辑模式和当前文档字符数。
-
-常用快捷键：
-
-| 功能 | 快捷键 |
-| --- | --- |
-| 新建文档 | `Ctrl/Cmd+N` |
-| 打开文档 | `Ctrl/Cmd+O` |
-| 保存 | `Ctrl/Cmd+S` |
-| 另存为 | `Ctrl/Cmd+Shift+S` |
-| 关闭标签 | `Ctrl/Cmd+W` |
-| 撤销 | `Ctrl/Cmd+Z` |
-| 重做 | `Ctrl/Cmd+Shift+Z` |
-| 设置 | `Ctrl/Cmd+,` |
-
-## Contributing
-
-欢迎通过 Issue 和 Pull Request 参与项目。提交代码前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [AGENTS.md](AGENTS.md)。
-
-基本流程：
-
-1. 从 `main` 创建范围明确的分支；自动化分支使用 `codex/` 前缀。
-2. 功能代码、功能配置或依赖发生变化时，同步新增或更新 `docs/changes/*.md`。
-3. 将测试放在 `tests/**/*.test.ts`，不要削弱现有断言。
-4. 提交前运行完整质量门禁：
+## 质量门禁
 
 ```bash
 npm run typecheck
 npm run test:run
 npm run test:scroll
+npm run benchmark:atomic
 npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
 npm run docs:check
 ```
 
-Pull Request 应说明修改动机、用户可见行为、兼容性和验证结果；界面修改请附截图，性能修改请附测量数据。
+性能回归覆盖 1MiB、10MiB 和 20MiB 混合 Markdown。功能测试统一位于 `tests/**/*.test.ts`。
 
-## License
+## 参与贡献
 
-Zphyr 当前尚未附带开源许可，除非仓库后续新增明确的 `LICENSE` 文件，否则保留所有权利。
+欢迎提交 Issue 和 Pull Request。开始前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [AGENTS.md](AGENTS.md)。功能代码、功能配置或依赖变化必须同时新增或更新 `docs/changes/*.md`，并包含 Behavior、Impact、Verification 与 Compatibility 四个章节。
 
-本地参考项目 `milkup-main` 使用 MIT License；该许可仅适用于参考项目本身，不自动适用于 Zphyr。Zphyr 只借鉴其产品结构和交互思路，不复制其源码，也不提交或打包参考项目目录。 
+## 许可证
+
+Zphyr 当前未附带开源许可证；除非仓库后续加入明确的 `LICENSE` 文件，否则保留所有权利。
+
+Atomic Editor fork 的上游许可与归属记录见 [packages/atomic-editor/LICENSE](packages/atomic-editor/LICENSE) 和 [packages/atomic-editor/UPSTREAM.md](packages/atomic-editor/UPSTREAM.md)。本地参考目录 `milkup-main/` 不提交、不打包，也不构成 Zphyr 的代码来源。

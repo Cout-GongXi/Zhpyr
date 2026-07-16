@@ -5,13 +5,12 @@ import {
   type EditorState,
   type Extension,
 } from "@codemirror/state";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
-import { tags } from "@lezer/highlight";
-import type { ThemeId } from "../theme";
+import { atomicColorSchemeFacet } from "@zphyr/atomic-editor";
+import { themeDefinition, type ThemeId } from "../theme";
 
 export const editorThemeIdFacet = Facet.define<ThemeId, ThemeId>({
-  combine: (values) => values.at(-1) ?? "light",
+  combine: (values) => values.at(-1) ?? "paper",
 });
 
 const editorThemeCompartment = new Compartment();
@@ -29,7 +28,7 @@ const semanticEditorThemeSpec = {
     "--editor-line-height": "30.94px",
     fontFamily:
       'var(--editor-font, ui-serif, Charter, "Bitstream Charter", "Noto Serif SC", "Songti SC", serif)',
-    fontSize: "17px",
+    fontSize: "calc(var(--editor-body-size, 17px) * var(--editor-zoom, 1))",
     lineHeight: "var(--editor-line-height)",
   },
   ".cm-content": {
@@ -37,7 +36,7 @@ const semanticEditorThemeSpec = {
     maxWidth: "760px",
     minHeight: "100%",
     margin: "0 auto",
-    padding: "48px 0 160px",
+    padding: "48px 0 0",
     caretColor: "var(--caret-color)",
     flexGrow: "0",
     flexShrink: "1",
@@ -65,46 +64,11 @@ const semanticEditorThemeSpec = {
   },
 };
 
-const semanticHighlightStyle = HighlightStyle.define([
-  { tag: tags.keyword, color: "var(--syntax-keyword)" },
-  {
-    tag: [tags.name, tags.deleted, tags.character, tags.propertyName],
-    color: "var(--syntax-name)",
-  },
-  {
-    tag: [tags.function(tags.variableName), tags.labelName],
-    color: "var(--syntax-function)",
-  },
-  {
-    tag: [tags.color, tags.constant(tags.name), tags.standard(tags.name)],
-    color: "var(--syntax-constant)",
-  },
-  {
-    tag: [tags.definition(tags.name), tags.separator],
-    color: "var(--syntax-definition)",
-  },
-  {
-    tag: [tags.typeName, tags.className, tags.number, tags.changed, tags.annotation],
-    color: "var(--syntax-type)",
-  },
-  {
-    tag: [tags.operator, tags.operatorKeyword, tags.url, tags.escape, tags.regexp],
-    color: "var(--syntax-operator)",
-  },
-  {
-    tag: [tags.meta, tags.comment],
-    color: "var(--syntax-comment)",
-    fontStyle: "italic",
-  },
-  { tag: [tags.string, tags.inserted], color: "var(--syntax-string)" },
-  { tag: tags.invalid, color: "var(--danger-color)" },
-]);
-
 function editorThemeConfiguration(themeId: ThemeId): Extension {
   return [
     editorThemeIdFacet.of(themeId),
-    EditorView.theme(semanticEditorThemeSpec, { dark: themeId === "dark" }),
-    syntaxHighlighting(semanticHighlightStyle),
+    atomicColorSchemeFacet.of(themeDefinition(themeId).scheme),
+    EditorView.theme(semanticEditorThemeSpec, { dark: themeDefinition(themeId).scheme === "dark" }),
   ];
 }
 

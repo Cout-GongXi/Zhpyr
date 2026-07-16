@@ -1,0 +1,20 @@
+{
+  "name": "@zphyr/atomic-editor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "dependencies": {
+    "@codemirror/language-data": "^6.5.2",
+    "dompurify": "^3.4.12",
+    "katex": "^0.17.0",
+    "mermaid": "^11.16.0"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles/inline-preview.css"
+  },
+  "sideEffects": [
+    "**/*.css"
+  ]
+}

@@ -1,17 +1,25 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
-import type { EditorMode } from "../editor/create-editor";
-import type { OutlineItem } from "../editor/typora-mode/outline";
-import type { ThemeId } from "../theme";
+import { computed, ref } from "vue";
+import type { EditorMode } from "../editor/core/create-editor";
+import type { ColorMode, DarkThemeId, LightThemeId } from "../theme";
 import type { DocumentTab } from "../session/models";
-
-export type SidebarTab = "files" | "outline";
 
 export const SIDEBAR_MIN_WIDTH = 180;
 export const SIDEBAR_MAX_WIDTH = 480;
 export const SIDEBAR_DEFAULT_WIDTH = 240;
+export const SETTINGS_MIN_WIDTH = 600;
+export const SETTINGS_MIN_HEIGHT = 420;
+export const SETTINGS_DEFAULT_WIDTH = 720;
+export const SETTINGS_DEFAULT_HEIGHT = 540;
+
+export type StartupBehavior =
+  | "specific-directory"
+  | "new-file"
+  | "last-workspace-files"
+  | "last-file";
 
 const SIDEBAR_WIDTH_STORAGE_KEY = "zzyphyr.sidebarWidth";
+const SETTINGS_SIZE_STORAGE_KEY = "zzyphyr.settingsSize";
 const NARROW_SIDEBAR_QUERY = "(max-width: 760px)";
 
 export function clampSidebarWidth(width: number): number {
@@ -38,6 +46,21 @@ function initiallyShowSidebar(): boolean {
   );
 }
 
+function initialSettingsSize(): { width: number; height: number } {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(SETTINGS_SIZE_STORAGE_KEY) ?? "null") as {
+      width?: unknown;
+      height?: unknown;
+    } | null;
+    return {
+      width: Math.max(SETTINGS_MIN_WIDTH, Number(parsed?.width) || SETTINGS_DEFAULT_WIDTH),
+      height: Math.max(SETTINGS_MIN_HEIGHT, Number(parsed?.height) || SETTINGS_DEFAULT_HEIGHT),
+    };
+  } catch {
+    return { width: SETTINGS_DEFAULT_WIDTH, height: SETTINGS_DEFAULT_HEIGHT };
+  }
+}
+
 export const useUiStore = defineStore("ui", () => {
   const activeTitle = ref("未命名.md");
   const isDirty = ref(false);
@@ -45,29 +68,40 @@ export const useUiStore = defineStore("ui", () => {
   const activeEncoding = ref("UTF-8");
   const activeCharacterCount = ref(0);
   const hasExternalChange = ref(false);
-  const outlineItems = ref<OutlineItem[]>([]);
-  const activeOutlineId = ref<string | null>(null);
-  const themeId = ref<ThemeId>("light");
-  const editorMode = ref<EditorMode>("typora");
+  const colorMode = ref<ColorMode>("light");
+  const lightThemeId = ref<LightThemeId>("paper");
+  const darkThemeId = ref<DarkThemeId>("night");
+  const themeId = computed(() =>
+    colorMode.value === "light" ? lightThemeId.value : darkThemeId.value,
+  );
+  const editorMode = ref<EditorMode>("wysiwyg");
   const sidebarVisible = ref(initiallyShowSidebar());
   const sidebarWidth = ref(initialSidebarWidth());
-  const sidebarTab = ref<SidebarTab>("files");
   const workspaceRoot = ref<string | null>(null);
   const expandedDirectories = ref<string[]>([]);
   const selectedTreePath = ref<string | null>(null);
   const documentTabs = ref<DocumentTab[]>([]);
   const activeTabId = ref<string | null>(null);
   const fontFamily = ref("system");
-  const restoreLastSession = ref(true);
-  const defaultOpenDirectory = ref<string | null>(null);
+  const fontSize = ref(17);
+  const documentZoom = ref(100);
+  const enableModWheelZoom = ref(false);
+  const startupBehavior = ref<StartupBehavior>("last-workspace-files");
+  const startupDirectory = ref<string | null>(null);
+  const showSidebarOnStartup = ref(initiallyShowSidebar());
+  const autoSaveOnTabSwitch = ref(false);
+  const autoSaveOnWindowBlur = ref(false);
   const settingsVisible = ref(false);
+  const storedSettingsSize = initialSettingsSize();
+  const settingsWidth = ref(storedSettingsSize.width);
+  const settingsHeight = ref(storedSettingsSize.height);
 
   function toggleTheme(): void {
-    themeId.value = themeId.value === "light" ? "dark" : "light";
+    colorMode.value = colorMode.value === "light" ? "dark" : "light";
   }
 
   function toggleEditorMode(): void {
-    editorMode.value = editorMode.value === "typora" ? "source" : "typora";
+    editorMode.value = editorMode.value === "wysiwyg" ? "source" : "wysiwyg";
   }
 
   function toggleSidebar(): void {
@@ -107,8 +141,18 @@ export const useUiStore = defineStore("ui", () => {
     settingsVisible.value = false;
   }
 
-  function setStartupBehavior(behavior: "restore" | "new"): void {
-    restoreLastSession.value = behavior === "restore";
+  function setSettingsSize(width: number, height: number, persist = false): void {
+    settingsWidth.value = Math.max(SETTINGS_MIN_WIDTH, Math.round(width));
+    settingsHeight.value = Math.max(SETTINGS_MIN_HEIGHT, Math.round(height));
+    if (!persist) return;
+    try {
+      window.localStorage.setItem(
+        SETTINGS_SIZE_STORAGE_KEY,
+        JSON.stringify({ width: settingsWidth.value, height: settingsHeight.value }),
+      );
+    } catch {
+      // Persistence is optional in restricted webviews.
+    }
   }
 
   return {
@@ -118,22 +162,30 @@ export const useUiStore = defineStore("ui", () => {
     activeEncoding,
     activeCharacterCount,
     hasExternalChange,
-    outlineItems,
-    activeOutlineId,
     themeId,
+    colorMode,
+    lightThemeId,
+    darkThemeId,
     editorMode,
     sidebarVisible,
     sidebarWidth,
-    sidebarTab,
     workspaceRoot,
     expandedDirectories,
     selectedTreePath,
     documentTabs,
     activeTabId,
     fontFamily,
-    restoreLastSession,
-    defaultOpenDirectory,
+    fontSize,
+    documentZoom,
+    enableModWheelZoom,
+    startupBehavior,
+    startupDirectory,
+    showSidebarOnStartup,
+    autoSaveOnTabSwitch,
+    autoSaveOnWindowBlur,
     settingsVisible,
+    settingsWidth,
+    settingsHeight,
     toggleTheme,
     toggleEditorMode,
     toggleSidebar,
@@ -142,6 +194,6 @@ export const useUiStore = defineStore("ui", () => {
     setDocumentTabs,
     openSettings,
     closeSettings,
-    setStartupBehavior,
+    setSettingsSize,
   };
 });

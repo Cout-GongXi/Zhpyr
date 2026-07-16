@@ -1,36 +1,196 @@
 # 编辑器内核架构
 
-## 内容所有权
+## 架构原则
 
-正文只存在于 CodeMirror `EditorState.doc`。Vue 组件只通过 `shallowRef<EditorView>` 持有编辑器实例；Pinia 当前只保存标题、脏状态和状态栏文本。Rust 的 Rope 是用于保存、搜索和后台任务的修订镜像，不是 UI 的第二套编辑状态。
+Markdown 是唯一用户数据源。交互中的正文只存在于 CodeMirror
+`EditorState.doc`；Rust Rope 保存同一 revision 流的后端镜像并负责分块读取、增量编辑与原子保存。Vue 3 和 Pinia 只保存界面、标签和会话元数据，不保存正文副本。
 
-## Typora Mode
+Zphyr 的所见即所得内核是仓库内私有包
+`packages/atomic-editor`。它 fork 自 Atomic Editor 0.6.2
+（上游提交 `b6ed65f01bde4510031bc7a495520bc1a7688c66`），保留 MIT
+许可和上游说明，但不包含 React wrapper 或 demo。产品需要的新能力直接修改该
+fork，不在 Vue 层叠加另一套 Markdown parser、Decoration 或 Widget。
 
-Lezer Markdown 负责增量语法树。Typora Mode 把 Decoration 分成两个生命周期不同的层：
+## 模块边界
 
-1. structural decorations 包含图片、公式、表格、HTML 和 Mermaid 等 replacement；layout decorations 包含标题字号、隐藏标记、强调、链接、列表、引用、行内代码和围栏代码等会影响字体度量、宽度、换行、padding 或行高的 mark/line/widget。首次加载时解析全文并为两层建立持久 `DecorationSet`，滚动不删除任何离屏 layout 或 structural range。
-2. paint-only decorations 只允许颜色和背景等不改变几何尺寸的效果；当前 Typora 语法样式均由持久 layout 层提供，不需要按 viewport 创建第二份语法范围。
-3. 文档 transaction 先通过 `ChangeSet` 映射已有 structural/layout ranges，再只过滤和重建 changed top-level blocks。selection 变化只重建旧 owner 和新 owner；`viewportChanged` 不 dispatch Typora decoration effect。
-4. 从每个 selection 的端点向语法树祖先回溯得到活动源码 owner；多行选区只通过持久 replacement 索引查找实际穿过的 replacement，不扫描整段 selection。
-5. 非活动语法标记使用零字号 mark 隐藏，不删除文档内容。链接只在局部 `Link` 节点内定位标题和目标；列表、任务框与引用由 CSS 呈现，源字符始终保留在文档中。
+| 模块 | 责任 | 不拥有 |
+| --- | --- | --- |
+| `packages/atomic-editor` | Markdown parser、live preview、文档索引、脚注、表格/代码/图片 Widget、IME 边界、Atomic 命令和平台 Facet | Vue 状态、文件 I/O、Rust revision |
+| `src/editor/core` | 创建共享 `EditorView`/`EditorState`、主题与模式 Compartment、load annotation、change listener | WYSIWYG 语法实现 |
+| `src/editor/atomic-platform.ts` | 把 Atomic 的图片、外部链接、确认框和剪贴板能力接到 Tauri/Naive UI 服务 | Markdown 正文 |
+| `src/components`、`src/ui` | Naive UI 应用外壳、设置、树、标签、下拉菜单和统一反馈服务 | Atomic DOM、Markdown 正文 |
+| `src/session/document-session-manager.ts` | 每标签独立 `EditorState`、history、selection、document identity 和 sync | 第二份正文 |
+| `src/editor/sync` | UTF-16 坐标、revision batching、失败恢复和 flush | 预览 DOM |
+| `src-tauri/src/document.rs` | Rust Rope、编码、分块读取、资源读取、增量编辑和原子保存 | 编辑器 UI |
 
-标题、强调、链接、列表和行内代码只使用 mark Decoration。围栏代码块不再替换为 Widget：围栏行以零高度 mark 隐藏，代码正文使用 line Decoration 形成始终可编辑的统一面板，Java 解析器按可见代码块语言异步加载。图片和非活动公式使用 `Decoration.replace` Widget；活动块公式保留可编辑源码，并在块后追加实时 KaTeX 预览。复制、粘贴、撤销和正文所有权仍完全属于 CodeMirror。
+根依赖树只提供一份 CodeMirror/Lezer 实例，Vite 对这些包显式 dedupe。
 
-structural 层由 `StateField<TyporaDecorationState>` 提供，状态同时保存 `display`、`atomic` 和 `replacementRanges`；layout 层由独立 `StateField<DecorationSet>` 提供。点击 replacement 后，selection、forced active range 和两层 Decoration 在同一个 transaction 中更新。selection 更新先比较活动范围签名；composition 期间 StateField 只通过 transaction mapping 更新旧 Decoration。
+## 数据流
 
-block Widget 的垂直间距必须进入 CodeMirror 高度模型，不得在 CodeMirror 管理的 widget 或 `.cm-line` 上使用未建模的垂直 margin。每个文档会话拥有独立 `WidgetGeometryRegistry`；key 包含文档 ID、Widget 类型、源码哈希、主题、编辑区宽度 bucket 和渲染变体，关闭会话时整体释放。图片、公式、表格、HTML 和 Mermaid 构造时从 registry 捕获稳定高度并把它纳入 `eq()`。测量只更新 registry 并调用 CodeMirror measure，不 dispatch transaction，也不重建 Widget。公式、Mermaid、表格和 HTML 使用固定的稳定外框；pending/error/final 内容只在框内绘制，超出空间的内容在内部缩放适配，不建立内部滚动容器，也不改变滚动中的块高度。图片优先使用批量固有尺寸直接建立精确外框，晚到的远程尺寸只在滚动停止后更新外框并请求 measure。ResizeObserver 仅在 width bucket 变化时 composition-safe 地切换到新宽度 key 并重建结构层；旧宽度记录保留供窗口恢复该宽度时复用。实现不读取或修正 `scrollTop`。
+```text
+打开文件
+Rust 文件流 -> Rust Rope -> 256K 字符分块 -> load transaction -> EditorState.doc
+                                                    (无 history/dirty/sync)
 
-CodeMirror 对离屏普通文本先按默认行高估算，再在内容进入 DOM 时测量。为避免自定义行样式触发反向高度修正，Typora 标题、围栏、代码正文、数学源码、表格源码和 HTML 源码共享一个固定的 `--editor-line-height`；首尾边界用不参与布局的 inset shadow 绘制，任何 `.cm-line` 都不再增加上下 padding。`.cm-scroller` 使用原生滚动元素、强制即时滚动并关闭浏览器 `overflow-anchor`，只保留 CodeMirror 自己的高度锚定。
+用户编辑
+DOM/Atomic command -> CM transaction -> EditorState.doc
+                                  -> UTF-16 edits + revision -> Rust Rope
+                                  -> dirty/session metadata
 
-列表、引用和围栏补齐的 Enter 行为只检查当前行，不扫描全文。命令使用 `EditorState.changeByRange`，因此正向/反向选区和多光标不会构造无效 selection；composition 期间命令直接交还给 CodeMirror 与浏览器。
+保存
+flush pending revisions -> Rust Rope atomic writer -> disk
+```
 
-## IME 边界
+所有普通输入、表格行编辑和图片缩放都是标准 CodeMirror transaction，因此共用撤销历史和 Rust 增量同步。任何代码都不得在每次按键调用 `doc.toString()`。
 
-`compositionstart` 后 Typora Mode 进入冻结状态。composition 产生的文档变化只用于映射已有 Decoration，不重新遍历语法树；`compositionend` 后通过微任务请求一次刷新。命令和未来输入规则必须在 `view.composing` 或 `InputEvent.isComposing` 时退出。
+大纲标题和脚注引用/定义由 Atomic `StateField` 从同一 `EditorState.doc` 派生。普通编辑只映射未改动条目并重扫受影响行及相邻行；增删围栏边界时才回退到全文索引重建。Vue 侧只接收当前标签的只读大纲快照，不解析 Markdown，也不保存正文副本。
+
+## Atomic live preview
+
+Atomic 的行内 Decoration 只覆盖 `visibleRanges` 加 2,000 字符 overscan。
+文档、selection、focus 和 viewport 变化只遍历该范围，成本不随 10–20MB
+全文长度线性增长。尚未解析的区域显示原始 Markdown，仍可立即编辑。
+
+Lezer 后台解析每个 idle slice 的名义预算为 2ms。语法树每推进 64KiB 才发布一次
+growth effect。表格和图片的 block DecorationSet 保存 `parsedThrough`，growth
+时只追加新解析区间，不重新扫描已经处理的全文前缀。图片解码和表格 DOM 仍由
+CodeMirror 虚拟化，只在对应块进入挂载范围时发生。
+
+composition 期间，行内 Decoration 只通过 `ChangeSet` 映射，不遍历语法树；
+`compositionend` 后用微任务刷新一次。表格 contenteditable 同样在组合输入结束前
+不提交或重建 DOM。编辑模式切换也延迟到 composition 结束。
+
+## 表格
+
+Atomic 表格是内核 StateField 提供的 block replacement。单元格编辑只序列化并替换
+当前 Markdown 行，不按键重写整表；结构操作才序列化整张表。GFM `:---`、`:---:`、
+`---:` 对齐标记无损往返。表格聚焦后显示固定占位工具栏：当前列对齐、确认式 10×10
+尺寸调整和删除全部提交 Markdown transaction，并共用 Undo/Rope revision。表格使用固定
+宽度布局，单元格和源码模式都换行显示，不产生横向滚动。Tab、Shift-Tab、Enter 和
+右键菜单也在 Atomic 内完成，不存在 Vue 表格浮层或旧 controller。
+
+## 代码块
+
+普通 fenced code 的头部由 Atomic `codeBlockEditing` 视口插件生成。语言输入只修改 opening
+fence 的第一个 info token，并保留后续 suffix；候选只是输入辅助，未知标识仍可保存。
+围栏的嵌套解析使用 CodeMirror 官方 `@codemirror/language-data` 的
+`LanguageDescription` 注册表，143 种上游语言按需加载；Atomic 额外把 `env`/`dotenv`
+映射到官方 properties grammar。语言提示与 Markdown `codeLanguages` 使用同一注册表，
+不会出现“提示可选但不能高亮”的两套清单。
+复制操作通过平台 Facet 读取同一 `EditorState.doc` 的 fence 内范围，不保存第二份代码。
+头部 Decoration 只扫描 `visibleRanges`，语法色由 Atomic highlight tags 消费当前
+`ThemeDefinition` 的 CSS token；Mermaid 围栏由 rich preview 独占。围栏正文背景直接使用
+主题文档背景，四周边框由同一主题前景/背景 token 混合生成；首尾正文行承担可测量的
+等行距 padding 和底部圆角。WYSIWYG 中 opening fence 始终隐藏，正文第一行行首的
+Backspace 由 Atomic 高优先级 keymap 拦截，语言 token 只能通过头部输入框修改。源码模式
+卸载头部并完整显示 opening fence、info string、正文和 closing fence。
+
+## Vue 与 Naive UI
+
+应用层的按钮、输入、选择、开关、滑块、标签、树、弹窗、消息和右键菜单使用显式导入的
+Naive UI 组件。根 Provider 统一注入中文 locale、明暗基底和主题 overrides。结构性 HTML、
+Tauri 系统文件对话框/应用菜单以及 Atomic Widget 内部的最小 DOM 控件不属于这一层；尤其
+不会为每张表格或代码块创建 Vue 子应用。
+
+六套主题注册在 `src/theme.ts`，同一 `ThemeDefinition` 同时生成编辑器 CSS Variables 和
+Naive UI overrides。浅色与深色主题选择分别保存，标题栏只切换 color mode。字体、字号和
+文档缩放通过 CSS Variables 应用于编辑内容；主题、字体、缩放、侧栏或表格尺寸变化后执行
+受控 `requestMeasure()`。主题扩展规则见 `docs/theme-authoring.md`。
+
+## 图片
+
+远程图片直接懒加载。本地图片通过 `AtomicDocumentContext` 取得 document ID，
+调用 Rust `read_document_asset` 和批量 metadata 命令；Rust 会 canonicalize 路径、
+限制资源位于 Markdown 文件目录内并拒绝超过 32MiB 的资源。前端使用最多 128 项的
+Blob URL 缓存。
+
+图片右键缩放菜单由 Atomic Widget 自己提供。100% Markdown 图片缩放后写回安全
+`<img src="…" alt="…" style="zoom: N%">`，Atomic 同时解析并渲染该表示；正文仍然
+只是 Markdown/HTML 文本，没有独立图片模型。缩放后的 HTML 源码不再被 block Widget
+永久替换：非活动时只做视口 Decoration 隐藏，点击图片会把 selection 移入同一范围并在
+预览上方恢复源码。图片 Widget 使用正文列宽的居中容器；右键不会移动 selection 或提前
+揭示源码，缩放事务完成后请求一次受控测量，保证改写为 HTML 后预览继续存在且保持居中。
+挂载到 `document.body` 的 Atomic 图片菜单读取根主题 token，因此明暗主题与编辑器内
+Widget 保持一致。
+
+## 大纲与脚注
+
+Atomic 文档索引同时识别 ATX/Setext 标题、脚注引用和脚注定义，并排除围栏代码与缩进代码中的伪标题/伪脚注。每个标签的索引跟随其不可变 `EditorState`，切换标签时共享 `EditorView` 会发布目标标签快照。侧栏的“文件/大纲”切换只是 Atomic API 的 UI 消费者；点击标题通过 Atomic 导航命令修改 selection 并滚动。
+
+WYSIWYG 模式把非活动的 `[^label]` 和 `[^label]:` 替换为 Atomic Widget。引用点击跳到定义，定义点击返回原位置；缺失定义与重复定义显示错误状态。光标进入语法范围时恢复原始 Markdown，以便直接编辑。源码模式不安装这些 Decoration，但复用同一索引和正文。
+
+## 图片资产事务
+
+图片输入属于 Atomic 内核能力。`imageAssetEditing` 接管 WebView 图片粘贴与 DOM 拖放，文件选择和 Tauri 原生文件拖放通过 `AtomicPlatformServices`/`insertImagePaths` 进入同一条路径。Atomic 在资产写入成功后才提交 Markdown transaction；多图导入任一项失败时，按逆序撤销已写入文件，不产生半完成 Markdown。插入、重命名、移动和“复制到 assets”会记录 Markdown 范围与 Rust operation id，CodeMirror history 执行 undo/redo 时，Atomic 同步调用文件级 undo/redo。源码模式和所见即所得模式共享这一历史插件，不因模式切换丢失事务关联。
+
+Vue 不解析图片语法，也不直接修改正文。它只实现文件选择、输入对话框和 Tauri 调用，并把原生拖放的物理坐标换算为 Atomic 文档位置。图片右键菜单、Markdown/HTML 图片序列化、缩放和源码替换都位于 `packages/atomic-editor`。Rust 将导入写入文档同级 `assets/`，负责唯一命名、临时文件原子落盘、目录同步和外部冲突检测。导入仅接受 PNG/JPEG/GIF/WebP/AVIF/BMP：同时检查扩展名、真实文件签名和可解析尺寸，单文件不超过 32MiB、单边不超过 32,768 像素、总像素不超过 1 亿；文件操作历史限制为 128 项。远程图片继续限制为 HTTP(S)、3 次重定向、连接/总超时及相同大小与格式校验。
+
+## 数学、Mermaid 与安全 HTML
+
+数学语法是 Atomic fork 自己的 Lezer Markdown extension：单 `$…$` 形成 `InlineMath`，独占行的 `$$` 围栏形成 `BlockMath`。行内公式 Decoration 只扫描视口加 2,000 字符；块公式、`mermaid` 围栏和 `HTMLBlock` 由 Atomic `StateField` 保存增量 descriptor，并生成 block replacement。光标进入块时撤下 Widget、恢复同一段 Markdown 源码，编辑不会经过独立富文本模型。
+
+KaTeX 与 Mermaid JavaScript 只在对应 Widget 挂载时动态载入。快速滚动中 Mermaid Widget 未稳定挂载 120ms 就会取消任务；超过 512KiB 的文档默认将块公式和图表显示为“渲染/编辑源码”占位，只有用户显式选择才启动重型排版，行内公式仍自动渲染，从而不把块级解析与布局放进大文件滚动关键路径。已渲染 SVG 使用 32 项 theme/source LRU 缓存。KaTeX 输入分别限制为 16KiB/64KiB，Mermaid 与 HTML 块限制为 512KiB，超限内容保持可编辑源码并显示轻量错误占位。主题通过 Atomic color-scheme Facet 进入 Widget；切换主题不修改正文或历史。
+
+安全策略属于 Atomic 内核而不是 Vue：
+
+- KaTeX 使用 `trust: false`、`throwOnError: false`、有限 `maxExpand`/`maxSize`；
+- Mermaid 使用 `securityLevel: "strict"`，串行应用全局配置，并在 Shadow DOM 内显示 SVG；
+- HTML 先经过 DOMPurify HTML profile，禁用脚本、样式、iframe、object、表单、交互控件和媒体标签，移除危险属性、data attribute、`srcset` 与不安全 URL；
+- HTML 在 Shadow DOM 内显示，外部链接只交给 `AtomicPlatformServices.openExternal`，不允许 WebView 默认导航；
+- 单独的安全 `<img style="zoom:…">` 仍由 Atomic 图片模块负责，避免 HTML 与图片 Widget 重叠。
+
+## 源码模式与多标签
+
+`editorMode` 只允许 `"wysiwyg" | "source"`。同一 `EditorState` 通过
+Compartment 卸载或安装 Atomic preview；源码模式增加行号和等宽字体。切换不修改
+正文、selection 或 history。活动标签直接在共享 `EditorView` 上 dispatch reconfigure
+transaction，并以当前主 selection 产生 `EditorView.scrollIntoView` effect；布局变化后光标
+定位到视口中央，而不是用切换前的可视区顶部作为近似锚点。composition 期间仍延迟切换。
+
+全应用复用一个 `EditorView`。每个标签持有自己的不可变 `EditorState`、
+DocumentSync 和文档位置锚点，切换时使用 `setState`。document-context Facet
+阻止过期异步回调污染另一个标签。会话 schema v3 一次性迁移旧 `typora`、明暗主题、
+`restoreLastSession` 和默认目录设置，并原样保留标签、位置和 dirty draft。运行时不再读取
+旧字段。四种启动行为只决定恢复哪些已有 metadata；Pinia 和持久化元数据都不保存正文。
+
+顶部文档标签使用 Naive UI Tabs，但宽度由标题栏实际可用空间计算：每个标签限制在
+88–172px，数量增加时等宽收缩，超出最小宽度后交回 Tabs 的滚动导航。标题文本自身
+`min-width: 0` 并使用 ellipsis，关闭按钮不参与压缩。macOS 侧栏折叠后单独预留原生
+traffic-light 区域；Windows 不增加该偏移。
+
+自动保存通过单一 Promise 队列串行执行。已有路径且无外部冲突时，先 flush revision 再由
+Rust Rope 原子保存；保存期间若文档继续变化，只把已确认版本视为较早版本并保留 dirty。
+未命名文档、外部冲突和 I/O 失败只更新恢复草稿，不隐式弹出另存为或覆盖外部修改。
+
+## 大文件加载与性能门槛
+
+Rust 以 Rope 流式解码文件。前端加载期间使用只读 source 配置，完成后一次切到
+Atomic WYSIWYG，避免每个 256K 分块反复构造 block preview。load transaction 不进入
+history、不标 dirty，也不回传 Rust。
+
+固定基准要求 20MiB 文件：
+
+- 5 秒内进入可编辑状态；
+- 同步输入 transaction P95 不高于 32ms；
+- 连续滚动不出现超过 100ms 的 long task；
+- renderer heap 不高于 512MiB；
+- 滚动无反向锚点、正文丢失或跨标签异步污染。
+
+`npm run benchmark:atomic` 在真实 Chromium 中生成 1/10/20MiB fixture，执行加载、
+双向滚动、主题/宽度变化和输入采样。
+
+## 当前功能边界
+
+当前 Atomic 内核提供标题、强调、链接、列表、任务框、引用、代码块头部、表格对齐与
+尺寸工具、图片、脚注、大纲、数学、Mermaid、安全 HTML、源码模式、本地图片、主题、
+IME、多标签和大文件基础。后续编辑能力仍必须直接进入 Atomic fork 与平台 Facet，不能
+恢复旧 WYSIWYG 或建立应用层 hack。
 
 ## 前后端增量协议
 
-每个 CodeMirror 文档事务获得一个递增 revision。同一事务内的多处编辑共享 revision，坐标都相对于该事务开始时的文档。Rust 按 revision 分组，并在组内从后向前应用编辑。
+每个文档事务获得递增 revision；同一事务内多处编辑共享 revision，坐标相对于事务
+开始时的文档。JS/CodeMirror 坐标使用 UTF-16 code unit，Rust 验证坐标不落在代理对
+中间后转换为 Rope char index。
 
 ```ts
 interface TextEdit {
@@ -43,113 +203,11 @@ interface TextEdit {
 }
 ```
 
-JS 字符串和 CodeMirror 位置使用 UTF-16 code unit；Rust 会验证列位置不能落在代理对中间，再转换成 Rope 的 Unicode scalar char index。
+Rust 按 revision 分组并从后向前应用 edits。失败批次保留到显式 flush；保存不得越过
+同步失败。响应丢失时前端读取后端 snapshot，只重放尚未确认的 revision。
 
-同一批 IPC 如果只有部分 revision 成功，前端先读取后端快照，只重放尚未确认的 revision；如果命令已成功但响应丢失，则直接接受后端 revision。失败批次会保留到下一次显式 flush，保存操作不会越过同步失败继续写盘。
+## 平台与安全
 
-## 文件加载
-
-Rust 最多读取前 1 MiB 样本进行编码检测，然后重新以 64 KiB 缓冲区流式解码并构建 Rope。前端不会接收一个完整文件字符串，而是按 256K Unicode scalar 请求 Rope 切片，逐块追加到一个只读 CodeMirror 状态。加载 transaction 带独立 Annotation，不进入撤销历史，也不会被回传成用户编辑。加载完成后才开启编辑与增量同步。
-
-非 UTF-8 文件可以正确读取；P0 保存统一输出 UTF-8，编码保留在文档元数据中。
-
-## 性能纪律
-
-- 每次按键只创建本次 transaction 的增量，不调用 `doc.toString()`。
-- Tauri 调用以 32ms 防抖并串行发送，避免跨批次乱序。
-- structural 和 layout Decoration 全文持久化；滚动不重建 Typora Decoration，也不改变高度模型。
-- 文档变化只重建合并后的受影响 Markdown 块，不在按键或滚动时全量扫描全文。
-- 图片 Widget 只在进入 CodeMirror 可见 DOM 后加载，已挂载图片使用 eager 解码以尽快用固有尺寸收敛外框；KaTeX JS、CSS 和字体只在第一个可见公式 Widget 挂载后动态加载。
-- Rust Rope 保存使用流式 writer；后续搜索和索引不需要把全文传回前端。
-
-开发构建会保留最近 240 次 Typora Decoration 重建耗时，并统计中位数、P95 和最大值。在浏览器开发工具中可调用 `window.__ZZYPHYR_PERFORMANCE__.summary()`，也可以运行 `npm run benchmark:core` 获取可重复的核心大文档基线。
-
-## 主题系统
-
-Pinia 只保存语义 `themeId`，不保存颜色表或 Markdown。应用把 `themeId` 写入根元素的 `data-theme`，light/dark 主题在全局 CSS 中定义 `--editor-bg`、`--surface-bg`、`--text-primary`、`--text-muted`、`--heading-color`、`--code-bg`、`--widget-border`、`--table-header-bg`、`--selection-bg`、`--accent-color` 等语义变量。应用壳、Typora CSS、CodeMirror theme 和语法高亮只引用这些变量。
-
-CodeMirror 使用 `Compartment` 保存当前 editor theme extension，并通过 Facet 向 structural widget 提供 theme ID。主题切换只 reconfigure compartment，transaction 不修改 `EditorState.doc`、selection，也不进入 undo history。Typora Mode 在 reconfigure 后重建 structural decorations；composition 期间重建延迟到 `compositionend`。
-
-HTML Shadow DOM 直接消费可继承的 CSS variables。Mermaid widget 把 theme ID 纳入等价性和高度缓存键，主题变化时旧 widget 被替换，并使用对应的 Mermaid `default` 或 `dark` 配置重新渲染。其他 widget 的高度缓存同样按源码和 theme ID 隔离。
-
-## 应用壳布局
-
-标题栏与编辑区共享 `--editor-bg`。侧栏使用 `--surface-bg`，跨过标题栏网格行从窗口顶部延伸到底部；主标题栏只覆盖侧栏右侧的编辑区，文档标签直接占用标题栏左侧空间，右侧保留新建、侧栏、源码模式、主题和设置图标。文档状态不再占用跨越侧栏和正文的独立 grid 行，也没有单独背景或顶部分割线；它位于 `editor-surface` 右下角的固定状态层，编辑器为该层预留高度，因此状态文字不会遮挡正文。状态层默认 `pointer-events: none`，只展示当前编辑模式与活动文档字符数。
-
-内嵌标题栏的标签区展示可序列化 `DocumentTab` 元数据，关闭按钮始终透明且只用图标表达。已保存标签的右键事件把路径还原为 `WorkspaceNode`，并复用文件树同一菜单定义；未保存标签不会伪造文件操作。`DocumentSessionManager` 在 Vue/Pinia 外持有每标签的 `EditorState`、DocumentSync、outline、文档位置锚点和 WidgetGeometryRegistry；全应用只有一个 `EditorView`，切换标签时用 `setState` 保存/装入对应状态，并核对 document-context Facet 中的文档 ID。若异步回调留下了错误绑定，重新选择当前标签会强制恢复其独立状态，错误状态也不会写回其它会话；位置仍以文档位置 effect 对齐，不存取像素 `scrollTop`。关闭标签会释放同步对象、Rust Rope/watcher 和整个几何 registry。
-
-原生菜单、标题栏按钮和键盘事件统一调用 `CommandRegistry`，覆盖新建、打开、保存、另存为、关闭、撤销/重做、侧栏、主题、源码模式和设置。Tauri 菜单只发送稳定 command ID，不直接实现另一套业务逻辑。
-
-## 会话与草稿恢复
-
-`PersistedAppSession` 带显式 schema version，保存工作区、标签顺序、活动标签、selection、文档锚点、UI 设置和草稿引用。元数据写入 Tauri app-data 的原子 JSON 文件；dirty 正文由 Rust 直接从 Rope 原子写入独立草稿。恢复时先比较持久化磁盘哈希与当前文件哈希，再把草稿装入原 document ID；缺失文件或哈希变化以 conflict 标签恢复，不静默覆盖磁盘。未知 schema 整体拒绝，不做部分恢复。
-
-右上角主题按钮只修改 Pinia 的 `themeId`。Vue 将新 ID 应用到根元素，并通过 CodeMirror theme Compartment reconfigure 当前 `EditorView`；该操作不修改 Markdown、selection 或 history，也不创建第二份编辑器状态。
-
-## 侧栏与滚动条
-
-Pinia 保存 `sidebarVisible` 和限制在 180–480px 的 `sidebarWidth`，默认宽度为 240px。桌面端分隔条使用 Pointer Events 与 pointer capture；拖动期间通过 `requestAnimationFrame` 合并宽度更新，结束时才写入本地持久化，并 composition-safe 地调用一次 `EditorView.requestMeasure()`。侧栏交互不 dispatch CodeMirror transaction，也不接触正文、selection 或 history。
-
-窄窗口首次打开时侧栏默认收起，展开后以 overlay 覆盖在编辑器上方，背景按钮可关闭侧栏，不挤压正文。只有编辑器、目录和文档树拥有滚动条；表格、Mermaid 和块公式保持固定外框，内容必要时在框内缩放。捕获到原生 scroll 事件后仅临时添加视觉 class，并在 hover、键盘焦点或滚动活动期间显示滑块。实现不读取或修改 `scrollTop`，不设置稳定 gutter，并在 `prefers-reduced-motion` 下关闭淡入淡出动画，以保留系统 overlay scrollbar 行为。
-
-## Workspace 与文档树
-
-Rust `WorkspaceService` 按 Tauri window label 保存相互隔离的 session，每个 session 独占 canonical workspace root 和递归 `notify` watcher；动态窗口销毁时删除 session 并 drop watcher。所有列目录、创建、原子副本、重命名、移入系统废纸篓、系统默认打开、属性和文件管理器显示命令都先 canonicalize 目标或父目录并验证其位于 session root 内；`..`、绝对路径越界和指向 root 外的符号链接会被拒绝。目录读取一次只返回请求目录的直接子节点，默认过滤 `.git`、`node_modules`、`target`、点开头文件以及平台隐藏属性，目录排在文件之前。
-
-watcher 把 create、remove、rename 和 modify 转换为包含新旧父目录的增量 `workspace-tree-event`。前端仅批量刷新已经加载且受影响的父目录，不重新读取整棵树。树节点缓存保留在 `SidebarPanel` 的组件状态中；Pinia 只保存 `sidebarTab`、`workspaceRoot`、`expandedDirectories`、`selectedTreePath` 及已有大纲元数据，不保存 Markdown 正文。
-
-点击 Markdown 节点复用 `open_document`、`read_document_chunk` 和现有 CodeMirror 流式装载流程，切换前沿用未保存确认。活动文件或其祖先目录被 workspace 重命名时，Rust 使用结构化 `Path::strip_prefix` 计算新位置并 canonicalize，只更新 session、CodeMirror document context 和文件 watcher 的路径元数据，不替换 `EditorState`，因此 doc、selection 和 history 保持不变；活动文件被删除时标记外部冲突，不静默丢弃编辑内容。
-
-文件树和已保存文档标签共同调用 `showWorkspaceNodeMenu`，因此打开、在新窗口中打开、新建文件/文件夹、创建副本、重命名、删除、显示属性、复制路径和打开文件位置只有一份菜单定义。标签触发重命名或删除后仍通过结构化 workspace event 更新全部相关 document session；菜单本身不保存正文副本。
-
-## 源码模式
-
-Pinia 只保存 `editorMode: "typora" | "source"`，正文始终由同一个 `EditorView` 的 `EditorState.doc` 持有。编辑模式使用独立 `Compartment` 重配置：Typora 模式安装 structural/visual decorations、atomic ranges 和 widgets；源码模式卸载这些扩展，保留 Markdown parser、syntax highlighting、history、selection、通用 keymap 和大纲跟踪，并增加行号、gutter 与等宽字体。
-
-模式切换 transaction 不包含 `changes` 或 selection，不进入 history。切换前记录 CodeMirror 可见范围的首个文档位置，并通过 `EditorView.scrollIntoView` effect 在新布局中恢复源码锚点，不读取或修改 `scrollTop`。composition 期间切换请求由 composition guard 延迟到 `compositionend`；Typora 插件被 compartment 卸载后，已经排队的 decoration 微任务通过实例销毁标记退出，不再访问已移除的 StateField。
-
-## 原生窗口交互
-
-标题栏空白区域和文档标题保留 `data-tauri-drag-region`，鼠标主键按下时调用 `getCurrentWindow().startDragging()`，双击调用 `toggleMaximize()`。按钮、输入框、链接和显式标记为 no-drag 的控件在事件入口被排除；实现不监听 `mousemove`，也不手动设置窗口坐标。Tauri capability 仅增加 `core:window:allow-start-dragging` 和 `core:window:allow-toggle-maximize`。
-
-## HTMLBlock 渲染
-
-HTMLBlock 继续由 DOMPurify 清洗并在 Shadow DOM 内渲染，不允许脚本、iframe、表单控件和危险 URI。HTML widget 本身是无边框、无背景、无额外卡片 padding 的正文流 block；Shadow 根使用 `flow-root` 包住不可信内容的内部 margin，并继承语义主题变量。点击渲染结果通过同一 transaction reveal CodeMirror 源码，selection 离开 owner 后恢复渲染。图片、音视频加载或错误导致的高度变化统一走 composition-safe `requestMeasure()`。
-
-## 表格创建与编辑
-
-Typora 模式的 Enter keymap 识别仅包含空白和 pipe 的当前行；列数由外层 pipe 推导，使用一次 `changeByRange` transaction 生成 header、delimiter 和首个 body row。多光标只有在每个 range 都满足规则时才同时转换。CodeMirror selection 放在表格后的普通文档位置，`activeTableCellField` 只保存主表格的 `{tableFrom,row,column}` 并请求首个 input 聚焦，不保存任何 Markdown 或单元格文本。
-
-表格 replacement 的非激活单元格渲染受限的加粗、斜体、删除线、行内代码和安全链接；点击单格后只把该格切换为受控单行 input，不使用 contenteditable。input 从当前 `EditorState.doc` 的 Lezer Table source range 构建，只替换对应 cell range，pipe 和反斜杠在写回时转义。composition 期间不 dispatch，`compositionend` 后只提交一次。Tab/Shift-Tab 在 cell 间移动；末格 Tab 使用 transaction 序列化并新增 body row。顶部固定预留工具栏只在表格激活后显示一个“调整”菜单和删除整表按钮；删除整表是一次可撤销 transaction。
-
-表格工具栏使用图标按钮：左侧表格图标向上弹出上方/下方插入行、左侧/右侧插入列、删除当前行和删除当前列六项操作，右侧垃圾桶图标删除整表。非激活表格不显示工具栏，非激活单元格也不提供 hover 高亮；表格按容器宽度固定列宽并在单元格内换行，向上弹出的菜单不会被裁切。
-
-## 图片与资产操作
-
-图片活动态保留 CodeMirror 中可直接编辑的 Markdown 或安全 `HtmlImage` 源码，并在其后追加同一图片 widget 作为预览；所有缩放档位点击后都进入相同源码态，selection 离开 owner 后恢复为 replacement。独占一行的图片使用 block decoration，源码在预览上方，预览相对编辑区水平居中；行内图片保持行内语义。本地图片批量读取固有宽高，远程未知尺寸先使用 16:9 外框；外框按编辑区宽度、固有尺寸和缩放档位计算实际像素宽高，内部图片使用 `object-fit: contain`，不再依赖 CSS `zoom`。晚到的固有尺寸和错误态在滚动静止后更新稳定外框、写入 session geometry registry 并调用 composition-safe `requestMeasure()`，不 dispatch transaction，也不读取或修改 `scrollTop`。右键菜单使用 Tauri 原生 `Menu`，文件操作只传递文档 ID、当前图片源和用户选择，不把文件数据放入 Pinia 或 Vue。
-
-`{width=60%}` 和 `{width=480px}` 继续由项目 Lezer Markdown extension 读取以兼容旧文档，但新的缩放操作不再写该语法。安全 `<img src="..." alt="..." style="zoom:80%;" />` 由专用 `HtmlImage` Lezer 节点解析，不扩展普通行内 HTML。Markdown `Image` 与 `HtmlImage` 共享 widget、路径操作和原生右键菜单；100% 序列化为 `![alt](path)`，其他锁定档位序列化为 `<img ... style="zoom:N%;" />`，渲染时把 zoom 转换为外框尺寸而不是浏览器缩放。切换表示形式使用一次可撤销 CodeMirror transaction，移除旧 width attribute，并立即请求 CodeMirror measure。
-
-## 代码语言与控件
-
-围栏代码语言由集中注册表维护规范 ID、别名、显示名和动态 loader。JavaScript、TypeScript、JSX、TSX、JSON、HTML、CSS、Vue、Java、Python、C、C++、Rust、Go、SQL、Shell、YAML、XML 和 Markdown 均按需加载，首屏 bundle 不静态导入语言实现；高亮只使用主题语义 CSS tokens。
-
-代码块仍是同一个 CodeMirror 编辑表面。零尺寸绝对定位 widget 在围栏头部左侧持续显示语言 combobox、右侧持续显示纯图标复制按钮；复制范围只包含围栏正文，成功后按钮在 1.5 秒内切换为对勾，失败则使用错误色，语言选择精确替换或插入 `CodeInfo` 并进入 history。combobox 支持鼠标、上下方向键、Enter 与 Escape。控件覆盖在固定围栏行盒上，状态反馈不改变 block 高度；代码首尾边界使用不影响行高的视觉分隔，不增加垂直 padding 或边框高度。全局 `EditorView.mouseSelectionStyle` 覆盖 CodeMirror 默认三击行为，使选区停在当前行 `line.to`，不把换行符和下一行开头纳入选区。Typora、大纲和脚注的延迟刷新会验证当前 `EditorState` 身份，防止标签切换后的过期回调污染另一个会话。
-
-普通输入继续使用 25ms 增量解析预算；带 `input.paste` user event 的 CodeMirror transaction 会在重建 changed top-level blocks 前确保本次受影响范围的 Lezer 语法树完整，从其他文档粘贴的标题、表格、代码块和媒体因此在同一刷新周期渲染。粘贴仍是单次可撤销正文 transaction，不额外修改 selection 或 history。
-
-Rust `AssetService` 从 `DocumentManager` 获取已 canonicalize 的文档目录。读取、重命名、移动、复制、剪切和粘贴都验证现有源文件及目标父目录仍位于允许根内，拒绝 `..`、绝对路径越界和符号链接逃逸。复制先写入同目录临时文件、`sync_all`，再以不覆盖目标的原子 persist 完成；重命名和移动不覆盖已有文件。远程导入只允许 HTTP/HTTPS，最多 3 次重定向、5 秒连接超时、12 秒总超时、32 MiB，并只接受 PNG、JPEG、GIF、WebP、AVIF 和 BMP MIME。
-
-每个成功的写文件操作返回操作 ID 和新的 Markdown 相对路径。前端用带注解的 CodeMirror transaction 更新 URL；常驻 ViewPlugin 在 Mod-Z/Shift-Mod-Z transaction 中识别对应路径回退，并串行调用 Rust `undo_asset_operation` / `redo_asset_operation`。Rust 日志保存复制内容或移动路径及 applied 状态，因此 Markdown 回退后旧路径重新有效，重做后新路径再次有效；外部冲突会拒绝覆盖并向状态层报告错误。
-
-## 标题规范
-
-标题只使用 Lezer 标准 ATX/Setext H1–H6 节点，不定义 H7。字号、固定行盒、字重、字体和颜色全部引用主题变量；标题与标题内链接都没有下划线或底边框，层级由字号与字重区分。标题 mark 不引入影响 CodeMirror 高度图的垂直 margin 或可变行高。
-
-## 外部文件变化
-
-打开或首次保存文件后，Rust 使用 `notify` 监听所在目录。事件经过短暂合并后计算 BLAKE3 内容哈希；哈希与打开/保存版本不同才通知前端，相同内容及重复事件会被忽略。前端不会自动覆盖当前编辑状态，而是显示冲突标记，提供明确的重新载入入口，并在覆盖保存前再次确认。
-
-## 本地图片
-
-编辑器通过 Facet 保存当前文档 ID 和文件路径，不进入 Pinia。可见的本地图片 Widget 才通过 `read_document_asset` 请求二进制内容，Rust 在规范化路径后验证资源仍位于当前 Markdown 文件目录内，并拒绝符号链接或 `..` 逃逸以及超过 32 MiB 的文件。前端把原始 IPC 响应转换为 Blob URL，并使用最多 128 项的缓存避免滚动时重复读取；因此无需向 WebView 开放通用文件协议。
+Tauri、Vue 3、CodeMirror 6 和 Rust Rope 保持不变，支持 macOS 与 Windows。
+Workspace、文件 watcher、原子保存、路径 canonicalization 和系统菜单仍由 Rust/Tauri
+提供。Zphyr 不引入 ProseMirror、Milkdown 或第二份文档模型。

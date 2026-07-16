@@ -22,6 +22,10 @@ describe("CommandRegistry", () => {
       .toBe("file.save");
     expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "S", ctrlKey: true, shiftKey: true })))
       .toBe("file.saveAs");
+    expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "/", metaKey: true })))
+      .toBe("view.toggleSourceMode");
+    expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "I", ctrlKey: true, shiftKey: true })))
+      .toBe("edit.insertImage");
     expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "n", metaKey: true, isComposing: true })))
       .toBeNull();
   });

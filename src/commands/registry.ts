@@ -6,6 +6,7 @@ export type AppCommandId =
   | "file.closeTab"
   | "edit.undo"
   | "edit.redo"
+  | "edit.insertImage"
   | "view.toggleSidebar"
   | "view.toggleTheme"
   | "view.toggleSourceMode"
@@ -27,9 +28,10 @@ export const APP_COMMANDS: readonly AppCommandDefinition[] = [
   { id: "file.closeTab", label: "关闭标签", shortcut: "Mod-W" },
   { id: "edit.undo", label: "撤销", shortcut: "Mod-Z" },
   { id: "edit.redo", label: "重做", shortcut: "Shift-Mod-Z" },
+  { id: "edit.insertImage", label: "插入图片", shortcut: "Shift-Mod-I" },
   { id: "view.toggleSidebar", label: "切换侧栏" },
   { id: "view.toggleTheme", label: "切换主题" },
-  { id: "view.toggleSourceMode", label: "切换源码模式" },
+  { id: "view.toggleSourceMode", label: "切换源码模式", shortcut: "Mod-/" },
   { id: "app.openSettings", label: "设置" },
 ];
 
@@ -65,5 +67,7 @@ export function commandFromKeyboardEvent(event: KeyboardEvent): AppCommandId | n
   if (key === "s") return event.shiftKey ? "file.saveAs" : "file.save";
   if (key === "w") return "file.closeTab";
   if (key === "z") return event.shiftKey ? "edit.redo" : "edit.undo";
+  if (key === "i" && event.shiftKey) return "edit.insertImage";
+  if (key === "/") return "view.toggleSourceMode";
   return null;
 }

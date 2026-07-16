@@ -3,7 +3,7 @@ use percent_encoding::percent_decode_str;
 use reqwest::{blocking::Client, redirect::Policy, Url};
 use serde::Serialize;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     ffi::OsStr,
     fs::{self, File},
     io::{Read, Write},
@@ -19,6 +19,9 @@ use tempfile::NamedTempFile;
 use thiserror::Error;
 
 const MAX_ASSET_BYTES: usize = 32 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION: usize = 32_768;
+const MAX_IMAGE_PIXELS: usize = 100_000_000;
+const MAX_ASSET_HISTORY: usize = 128;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,9 +55,15 @@ struct AssetOperation {
     applied: bool,
 }
 
+#[derive(Debug, Default)]
+struct AssetHistory {
+    operations: HashMap<String, AssetOperation>,
+    order: VecDeque<String>,
+}
+
 pub struct AssetService {
     clipboard: Mutex<Option<AssetClipboard>>,
-    operations: Mutex<HashMap<String, AssetOperation>>,
+    history: Mutex<AssetHistory>,
     next_id: AtomicU64,
 }
 
@@ -62,7 +71,7 @@ impl Default for AssetService {
     fn default() -> Self {
         Self {
             clipboard: Mutex::new(None),
-            operations: Mutex::new(HashMap::new()),
+            history: Mutex::new(AssetHistory::default()),
             next_id: AtomicU64::new(1),
         }
     }
@@ -84,6 +93,10 @@ pub enum AssetError {
     RemoteStatus(reqwest::StatusCode),
     #[error("remote response is not a supported image MIME type")]
     InvalidMime,
+    #[error("asset is not a supported raster image")]
+    UnsupportedImage,
+    #[error("image dimensions exceed the safety limit")]
+    InvalidDimensions,
     #[error("asset clipboard is empty")]
     EmptyClipboard,
     #[error("asset operation was not found")]
@@ -105,6 +118,38 @@ pub enum AssetError {
 }
 
 impl AssetService {
+    pub fn import_file(
+        &self,
+        documents: &DocumentManager,
+        document_id: &str,
+        source: &str,
+    ) -> Result<AssetMutation, AssetError> {
+        let base = document_base(documents, document_id)?;
+        let source_path = PathBuf::from(source).canonicalize()?;
+        if !source_path.is_file() {
+            return Err(AssetError::InvalidPath);
+        }
+        let bytes = read_bounded(&source_path)?;
+        let requested = source_path.file_name().ok_or(AssetError::InvalidName)?;
+        let name = validated_image_name(requested, &bytes)?;
+        self.write_import(base, bytes, &name)
+    }
+
+    pub fn import_bytes(
+        &self,
+        documents: &DocumentManager,
+        document_id: &str,
+        bytes: Vec<u8>,
+        file_name: &str,
+    ) -> Result<AssetMutation, AssetError> {
+        if bytes.len() > MAX_ASSET_BYTES {
+            return Err(AssetError::TooLarge);
+        }
+        let base = document_base(documents, document_id)?;
+        let name = validated_image_name(OsStr::new(file_name), &bytes)?;
+        self.write_import(base, bytes, &name)
+    }
+
     pub fn reveal(
         &self,
         documents: &DocumentManager,
@@ -125,7 +170,7 @@ impl AssetService {
     ) -> Result<AssetMutation, AssetError> {
         let base = document_base(documents, document_id)?;
         let assets = ensure_directory(&base, Path::new("assets"))?;
-        let (bytes, name) = if is_remote(source) {
+        let (bytes, requested_name) = if is_remote(source) {
             download_remote_image(source)?
         } else {
             let source_path = resolve_existing(&base, source)?;
@@ -141,6 +186,7 @@ impl AssetService {
                 .to_owned();
             (read_bounded(&source_path)?, name)
         };
+        let name = validated_image_name(&requested_name, &bytes)?;
         let target = unique_target(&assets, &name)?;
         atomic_write(&target, &bytes)?;
         self.record_copy(base, target, bytes)
@@ -156,6 +202,8 @@ impl AssetService {
         validate_name(OsStr::new(new_name))?;
         let base = document_base(documents, document_id)?;
         let from = resolve_existing(&base, source)?;
+        let bytes = read_bounded(&from)?;
+        validated_image_name(OsStr::new(new_name), &bytes)?;
         let to = from.parent().ok_or(AssetError::InvalidPath)?.join(new_name);
         move_path(&from, &to)?;
         self.record_move(base, from, to)
@@ -223,8 +271,9 @@ impl AssetService {
     }
 
     pub fn undo(&self, operation_id: &str) -> Result<(), AssetError> {
-        let mut operations = self.operations.lock().map_err(|_| AssetError::Poisoned)?;
-        let operation = operations
+        let mut history = self.history.lock().map_err(|_| AssetError::Poisoned)?;
+        let operation = history
+            .operations
             .get_mut(operation_id)
             .ok_or(AssetError::OperationNotFound)?;
         if !operation.applied {
@@ -247,8 +296,9 @@ impl AssetService {
     }
 
     pub fn redo(&self, operation_id: &str) -> Result<(), AssetError> {
-        let mut operations = self.operations.lock().map_err(|_| AssetError::Poisoned)?;
-        let operation = operations
+        let mut history = self.history.lock().map_err(|_| AssetError::Poisoned)?;
+        let operation = history
+            .operations
             .get_mut(operation_id)
             .ok_or(AssetError::OperationNotFound)?;
         if operation.applied {
@@ -273,16 +323,19 @@ impl AssetService {
     ) -> Result<AssetMutation, AssetError> {
         let operation_id = self.next_operation_id();
         let markdown_path = markdown_path(&base, &path)?;
-        self.operations
-            .lock()
-            .map_err(|_| AssetError::Poisoned)?
-            .insert(
-                operation_id.clone(),
-                AssetOperation {
-                    kind: AssetOperationKind::Copy { path, bytes },
-                    applied: true,
+        if let Err(error) = self.record_operation(
+            operation_id.clone(),
+            AssetOperation {
+                kind: AssetOperationKind::Copy {
+                    path: path.clone(),
+                    bytes,
                 },
-            );
+                applied: true,
+            },
+        ) {
+            let _ = remove_target(&path);
+            return Err(error);
+        }
         Ok(AssetMutation {
             operation_id: Some(operation_id),
             markdown_path,
@@ -298,16 +351,20 @@ impl AssetService {
         let operation_id = self.next_operation_id();
         let markdown_path = markdown_path(&base, &to)?;
         let digest = blake3::hash(&read_bounded(&to)?);
-        self.operations
-            .lock()
-            .map_err(|_| AssetError::Poisoned)?
-            .insert(
-                operation_id.clone(),
-                AssetOperation {
-                    kind: AssetOperationKind::Move { from, to, digest },
-                    applied: true,
+        if let Err(error) = self.record_operation(
+            operation_id.clone(),
+            AssetOperation {
+                kind: AssetOperationKind::Move {
+                    from: from.clone(),
+                    to: to.clone(),
+                    digest,
                 },
-            );
+                applied: true,
+            },
+        ) {
+            let _ = move_path(&to, &from);
+            return Err(error);
+        }
         Ok(AssetMutation {
             operation_id: Some(operation_id),
             markdown_path,
@@ -316,6 +373,34 @@ impl AssetService {
 
     fn next_operation_id(&self) -> String {
         format!("asset-{}", self.next_id.fetch_add(1, Ordering::Relaxed))
+    }
+
+    fn record_operation(
+        &self,
+        operation_id: String,
+        operation: AssetOperation,
+    ) -> Result<(), AssetError> {
+        let mut history = self.history.lock().map_err(|_| AssetError::Poisoned)?;
+        history.operations.insert(operation_id.clone(), operation);
+        history.order.push_back(operation_id);
+        while history.order.len() > MAX_ASSET_HISTORY {
+            if let Some(oldest) = history.order.pop_front() {
+                history.operations.remove(&oldest);
+            }
+        }
+        Ok(())
+    }
+
+    fn write_import(
+        &self,
+        base: PathBuf,
+        bytes: Vec<u8>,
+        name: &OsStr,
+    ) -> Result<AssetMutation, AssetError> {
+        let assets = ensure_directory(&base, Path::new("assets"))?;
+        let target = unique_target(&assets, name)?;
+        atomic_write(&target, &bytes)?;
+        self.record_copy(base, target, bytes)
     }
 }
 
@@ -470,6 +555,49 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, AssetError> {
     Ok(bytes)
 }
 
+fn validated_image_name(requested: &OsStr, bytes: &[u8]) -> Result<std::ffi::OsString, AssetError> {
+    validate_name(requested)?;
+    let detected = detected_raster_extension(bytes).ok_or(AssetError::UnsupportedImage)?;
+    let dimensions = imagesize::blob_size(bytes).map_err(|_| AssetError::UnsupportedImage)?;
+    if dimensions.width == 0
+        || dimensions.height == 0
+        || dimensions.width > MAX_IMAGE_DIMENSION
+        || dimensions.height > MAX_IMAGE_DIMENSION
+        || dimensions.width.saturating_mul(dimensions.height) > MAX_IMAGE_PIXELS
+    {
+        return Err(AssetError::InvalidDimensions);
+    }
+    let path = Path::new(requested);
+    let requested_extension = path.extension().and_then(OsStr::to_str).unwrap_or("");
+    let extension_matches = requested_extension.eq_ignore_ascii_case(detected)
+        || (detected == "jpg" && requested_extension.eq_ignore_ascii_case("jpeg"));
+    if !extension_matches {
+        return Err(AssetError::UnsupportedImage);
+    }
+    Ok(requested.to_owned())
+}
+
+fn detected_raster_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("jpg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else if bytes.starts_with(b"BM") {
+        Some("bmp")
+    } else if bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && matches!(&bytes[8..12], b"avif" | b"avis")
+    {
+        Some("avif")
+    } else {
+        None
+    }
+}
+
 fn download_remote_image(source: &str) -> Result<(Vec<u8>, std::ffi::OsString), AssetError> {
     let url = Url::parse(source).map_err(|_| AssetError::InvalidRemoteUrl)?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -584,6 +712,8 @@ fn reveal_in_file_manager(path: &Path) -> Result<(), std::io::Error> {
 mod tests {
     use super::*;
 
+    const PIXEL_GIF: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x01\x44\x00\x3b";
+
     fn manager_with_document(directory: &Path) -> DocumentManager {
         let document = directory.join("note.md");
         fs::write(&document, "# note").unwrap();
@@ -595,14 +725,14 @@ mod tests {
     #[test]
     fn copies_atomically_and_undoes_and_redoes_the_asset() {
         let directory = tempfile::tempdir().unwrap();
-        fs::write(directory.path().join("source.png"), b"png").unwrap();
+        fs::write(directory.path().join("source.gif"), PIXEL_GIF).unwrap();
         let documents = manager_with_document(directory.path());
         let service = AssetService::default();
         let mutation = service
-            .copy_to_assets(&documents, "test", "source.png")
+            .copy_to_assets(&documents, "test", "source.gif")
             .unwrap();
         let copied = directory.path().join(&mutation.markdown_path);
-        assert_eq!(fs::read(&copied).unwrap(), b"png");
+        assert_eq!(fs::read(&copied).unwrap(), PIXEL_GIF);
 
         service
             .undo(mutation.operation_id.as_deref().unwrap())
@@ -611,7 +741,39 @@ mod tests {
         service
             .redo(mutation.operation_id.as_deref().unwrap())
             .unwrap();
-        assert_eq!(fs::read(copied).unwrap(), b"png");
+        assert_eq!(fs::read(copied).unwrap(), PIXEL_GIF);
+    }
+
+    #[test]
+    fn imports_validated_external_and_clipboard_images() {
+        let directory = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        let source = external.path().join("pixel.gif");
+        fs::write(&source, PIXEL_GIF).unwrap();
+        let documents = manager_with_document(directory.path());
+        let service = AssetService::default();
+
+        let file = service
+            .import_file(&documents, "test", source.to_str().unwrap())
+            .unwrap();
+        assert_eq!(
+            fs::read(directory.path().join(file.markdown_path)).unwrap(),
+            PIXEL_GIF
+        );
+
+        let clipboard = service
+            .import_bytes(&documents, "test", PIXEL_GIF.to_vec(), "clipboard.gif")
+            .unwrap();
+        assert!(directory.path().join(clipboard.markdown_path).exists());
+        assert!(matches!(
+            service.import_bytes(
+                &documents,
+                "test",
+                b"<svg xmlns='http://www.w3.org/2000/svg'/>".to_vec(),
+                "unsafe.svg",
+            ),
+            Err(AssetError::UnsupportedImage)
+        ));
     }
 
     #[test]

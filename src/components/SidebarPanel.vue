@@ -1,6 +1,16 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from "vue";
-import type { OutlineItem } from "../editor/typora-mode/outline";
+import { computed, h, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import {
+  NButton,
+  NDropdown,
+  NTabPane,
+  NTabs,
+  NTooltip,
+  NTree,
+  type DropdownOption,
+  type TreeOption,
+} from "naive-ui";
+import type { AtomicOutlineItem } from "@zphyr/atomic-editor";
 import { useUiStore } from "../stores/ui";
 import {
   chooseWorkspaceRoot,
@@ -22,27 +32,26 @@ import {
   type WorkspaceTreeEvent,
 } from "../workspace/tauri-workspace";
 import { requestAppInput } from "../ui/input-dialog";
-import {
-  showWorkspaceNodeMenu,
-  type WorkspaceMenuAction,
-} from "../workspace/context-menu";
+import { confirmUi } from "../ui/feedback";
+import type { WorkspaceMenuAction } from "../workspace/context-menu";
 import folderClosedIcon from "../assets/icons/folder-closed.png";
 import folderOpenIcon from "../assets/icons/folder-open.png";
-import folderOpeningIcon from "../assets/icons/folder-opening.gif";
 import markdownFileIcon from "../assets/icons/markdown-file.png";
 
-interface VisibleWorkspaceNode {
-  node: WorkspaceNode;
-  depth: number;
-}
+interface WorkspaceTreeOption extends TreeOption { rawNode: WorkspaceNode }
+interface OutlineTreeOption extends TreeOption { rawItem: AtomicOutlineItem }
 
 const emit = defineEmits<{
   openMarkdown: [path: string];
-  selectOutline: [item: OutlineItem];
+  selectOutline: [item: AtomicOutlineItem];
   workspaceEvent: [event: WorkspaceTreeEvent];
 }>();
-
+const props = defineProps<{
+  outlineItems: readonly AtomicOutlineItem[];
+  activeOutlineId: string | null;
+}>();
 const ui = useUiStore();
+const activeView = ref<"files" | "outline">("files");
 const treeChildren = shallowRef<Record<string, WorkspaceNode[]>>({});
 const loadingDirectories = new Set<string>();
 const pendingRefreshDirectories = new Set<string>();
@@ -50,44 +59,60 @@ let unlistenWorkspace: UnlistenWorkspace | undefined;
 let refreshTimer = 0;
 let registeredWorkspaceRoot: string | null = null;
 
-const visibleWorkspaceNodes = computed<VisibleWorkspaceNode[]>(() => {
-  const rows: VisibleWorkspaceNode[] = [];
-  if (!ui.workspaceRoot) return rows;
-
-  const appendChildren = (parent: string, depth: number): void => {
-    for (const node of treeChildren.value[parent] ?? []) {
-      rows.push({ node, depth });
-      if (node.isDirectory && ui.expandedDirectories.includes(node.path)) {
-        appendChildren(node.path, depth + 1);
-      }
-    }
-  };
-  appendChildren(ui.workspaceRoot, 0);
-  return rows;
-});
-
 const workspaceName = computed(() => {
   if (!ui.workspaceRoot) return "";
   return ui.workspaceRoot.split(/[\\/]/).filter(Boolean).at(-1) ?? ui.workspaceRoot;
 });
 
-function workspaceIcon(node: WorkspaceNode): string {
-  if (!node.isDirectory) return markdownFileIcon;
-  return ui.expandedDirectories.includes(node.path) ? folderOpenIcon : folderClosedIcon;
+function buildWorkspaceChildren(parent: string): WorkspaceTreeOption[] {
+  return (treeChildren.value[parent] ?? []).map((node) => ({
+    key: node.path,
+    label: node.name,
+    isLeaf: !node.isDirectory,
+    rawNode: node,
+    children: node.isDirectory && treeChildren.value[node.path]
+      ? buildWorkspaceChildren(node.path)
+      : undefined,
+  }));
 }
 
-function workspaceOpeningIcon(node: WorkspaceNode): string | null {
-  if (!node.isDirectory || !ui.expandedDirectories.includes(node.path)) return null;
-  return folderOpeningIcon;
-}
+const workspaceTreeData = computed<WorkspaceTreeOption[]>(() =>
+  ui.workspaceRoot ? buildWorkspaceChildren(ui.workspaceRoot) : [],
+);
+
+const outlineTreeData = computed<OutlineTreeOption[]>(() => {
+  const roots: OutlineTreeOption[] = [];
+  const stack: Array<{ level: number; children: OutlineTreeOption[] }> = [{ level: 0, children: roots }];
+  for (const item of props.outlineItems) {
+    while (stack.length > 1 && stack.at(-1)!.level >= item.level) stack.pop();
+    const node: OutlineTreeOption = { key: item.id, label: item.title, rawItem: item, children: [] };
+    stack.at(-1)!.children.push(node);
+    stack.push({ level: item.level, children: node.children as OutlineTreeOption[] });
+  }
+  return roots;
+});
+
+const menuVisible = ref(false);
+const menuX = ref(0);
+const menuY = ref(0);
+const menuNode = ref<WorkspaceNode | null>(null);
+const menuOptions = computed<DropdownOption[]>(() => {
+  const node = menuNode.value;
+  if (!node) return [];
+  const common: DropdownOption[] = [
+    { label: "在新窗口中打开", key: "new-window" },
+    { label: "新建文件", key: "new-file" },
+    { label: "新建文件夹", key: "new-directory" },
+  ];
+  return node.isDirectory
+    ? [...common, { type: "divider", key: "d0" }, { label: "重命名", key: "rename" }, { label: "删除", key: "delete" }, { type: "divider", key: "d1" }, { label: "显示文件属性", key: "properties" }, { label: "复制文件路径", key: "copy-path" }, { label: "打开文件位置", key: "reveal" }]
+    : [{ label: "打开", key: "open" }, ...common, { label: "创建副本", key: "duplicate" }, { type: "divider", key: "d0" }, { label: "重命名", key: "rename" }, { label: "删除", key: "delete" }, { type: "divider", key: "d1" }, { label: "显示文件属性", key: "properties" }, { label: "复制文件路径", key: "copy-path" }, { label: "打开文件位置", key: "reveal" }];
+});
 
 async function selectWorkspace(): Promise<void> {
   try {
     const root = await chooseWorkspaceRoot();
-    if (!root) {
-      ui.statusText = "工作目录仅在桌面端可用";
-      return;
-    }
+    if (!root) { ui.statusText = "工作目录仅在桌面端可用"; return; }
     registeredWorkspaceRoot = root.path;
     ui.workspaceRoot = root.path;
     ui.selectedTreePath = null;
@@ -105,37 +130,31 @@ async function loadDirectory(path: string, force = false): Promise<void> {
   if ((!force && treeChildren.value[path]) || loadingDirectories.has(path)) return;
   loadingDirectories.add(path);
   try {
-    const nodes = await listWorkspaceDirectory(path);
-    treeChildren.value = { ...treeChildren.value, [path]: nodes };
+    treeChildren.value = { ...treeChildren.value, [path]: await listWorkspaceDirectory(path) };
   } catch (error) {
     console.error("Failed to list workspace directory", error);
     ui.statusText = "目录读取失败";
-  } finally {
-    loadingDirectories.delete(path);
-  }
+  } finally { loadingDirectories.delete(path); }
 }
 
-async function toggleDirectory(node: WorkspaceNode): Promise<void> {
-  ui.selectedTreePath = node.path;
-  if (ui.expandedDirectories.includes(node.path)) {
-    ui.expandedDirectories = ui.expandedDirectories.filter(
-      (path) => path !== node.path,
-    );
-    return;
-  }
-  ui.expandedDirectories = [...ui.expandedDirectories, node.path];
-  await loadDirectory(node.path);
+function updateExpanded(keys: Array<string | number>): void {
+  ui.expandedDirectories = keys.map(String);
+}
+
+async function loadWorkspaceTreeOption(option: TreeOption): Promise<void> {
+  const node = (option as WorkspaceTreeOption).rawNode;
+  if (node?.isDirectory) await loadDirectory(node.path);
 }
 
 function activateNode(node: WorkspaceNode): void {
+  ui.selectedTreePath = node.path;
   if (node.isDirectory) {
-    void toggleDirectory(node);
-  } else if (node.isMarkdown) {
-    emit("openMarkdown", node.path);
-  } else {
-    ui.selectedTreePath = node.path;
-    void openWorkspaceEntryDefault(node.path);
-  }
+    const expanded = ui.expandedDirectories.includes(node.path);
+    updateExpanded(expanded
+      ? ui.expandedDirectories.filter((path) => path !== node.path)
+      : [...ui.expandedDirectories, node.path]);
+  } else if (node.isMarkdown) emit("openMarkdown", node.path);
+  else void openWorkspaceEntryDefault(node.path);
 }
 
 async function createEntry(parent: string, directory: boolean): Promise<void> {
@@ -152,11 +171,7 @@ async function createEntry(parent: string, directory: boolean): Promise<void> {
 }
 
 async function renameNode(node: WorkspaceNode): Promise<void> {
-  const newName = await requestAppInput({
-    title: "重命名",
-    label: "新名称",
-    value: node.name,
-  });
+  const newName = await requestAppInput({ title: "重命名", label: "新名称", value: node.name });
   if (!newName || newName === node.name) return;
   const renamed = await renameWorkspaceEntry(node.path, newName);
   ui.selectedTreePath = renamed.path;
@@ -164,13 +179,11 @@ async function renameNode(node: WorkspaceNode): Promise<void> {
     ui.expandedDirectories = [];
     treeChildren.value = {};
     await loadDirectory(ui.workspaceRoot, true);
-  } else {
-    await loadDirectory(node.parentPath, true);
-  }
+  } else await loadDirectory(node.parentPath, true);
 }
 
 async function deleteNode(node: WorkspaceNode): Promise<void> {
-  if (!window.confirm(`确定将“${node.name}”移入系统废纸篓吗？`)) return;
+  if (!await confirmUi({ title: "删除文件", content: `确定将“${node.name}”移入系统废纸篓吗？`, confirmText: "删除", danger: true })) return;
   await deleteWorkspaceEntry(node.path);
   ui.selectedTreePath = null;
   ui.expandedDirectories = ui.expandedDirectories.filter((path) => path !== node.path);
@@ -181,38 +194,48 @@ async function runNodeAction(action: WorkspaceMenuAction, node: WorkspaceNode): 
   try {
     const parent = node.isDirectory ? node.path : node.parentPath;
     if (action === "open") activateNode(node);
-    else if (action === "new-window" && ui.workspaceRoot) {
-      await openWorkspaceWindow(node.isDirectory ? node.path : ui.workspaceRoot, node.isDirectory ? undefined : node.path);
-    } else if (action === "new-file") await createEntry(parent, false);
+    else if (action === "new-window" && ui.workspaceRoot) await openWorkspaceWindow(node.isDirectory ? node.path : ui.workspaceRoot, node.isDirectory ? undefined : node.path);
+    else if (action === "new-file") await createEntry(parent, false);
     else if (action === "new-directory") await createEntry(parent, true);
-    else if (action === "duplicate") {
-      await duplicateWorkspaceFile(node.path);
-      await loadDirectory(node.parentPath, true);
-    } else if (action === "rename") await renameNode(node);
+    else if (action === "duplicate") { await duplicateWorkspaceFile(node.path); await loadDirectory(node.parentPath, true); }
+    else if (action === "rename") await renameNode(node);
     else if (action === "delete") await deleteNode(node);
     else if (action === "properties") await showWorkspaceEntryProperties(node.path);
     else if (action === "copy-path") await copyWorkspacePath(node.path);
     else if (action === "reveal") await revealWorkspaceEntry(node.path);
     ui.statusText = "工作目录已更新";
-  } catch (error) {
-    console.error("Workspace operation failed", error);
-    ui.statusText = "工作目录操作失败";
-  }
+  } catch (error) { console.error("Workspace operation failed", error); ui.statusText = "工作目录操作失败"; }
 }
 
-async function showNodeMenu(event: MouseEvent, node: WorkspaceNode): Promise<void> {
-  event.preventDefault();
-  ui.selectedTreePath = node.path;
-  await showWorkspaceNodeMenu(node, runNodeAction);
+function workspaceNodeProps({ option }: { option: TreeOption }): Record<string, unknown> {
+  const node = (option as WorkspaceTreeOption).rawNode;
+  return {
+    onContextmenu: (event: MouseEvent) => {
+      event.preventDefault();
+      ui.selectedTreePath = node.path;
+      menuNode.value = node;
+      menuX.value = event.clientX;
+      menuY.value = event.clientY;
+      menuVisible.value = true;
+    },
+    ondblclick: () => activateNode(node),
+  };
+}
+
+function renderWorkspacePrefix({ option }: { option: TreeOption }) {
+  const node = (option as WorkspaceTreeOption).rawNode;
+  return h("img", { class: "workspace-tree__naive-icon", src: node.isDirectory ? (ui.expandedDirectories.includes(node.path) ? folderOpenIcon : folderClosedIcon) : markdownFileIcon, alt: "" });
+}
+
+function handleWorkspaceSelection(keys: Array<string | number>, options: Array<TreeOption | null>): void {
+  const option = options[0] as WorkspaceTreeOption | undefined;
+  if (option) activateNode(option.rawNode);
 }
 
 function handleWorkspaceEvent(event: WorkspaceTreeEvent): void {
   emit("workspaceEvent", event);
-  if (event.kind === "rename" && ui.selectedTreePath === event.oldPath) {
-    ui.selectedTreePath = event.path;
-  } else if (event.kind === "remove" && ui.selectedTreePath === event.path) {
-    ui.selectedTreePath = null;
-  }
+  if (event.kind === "rename" && ui.selectedTreePath === event.oldPath) ui.selectedTreePath = event.path;
+  else if (event.kind === "remove" && ui.selectedTreePath === event.path) ui.selectedTreePath = null;
   scheduleDirectoryRefresh(event.parentPath);
   if (event.oldParentPath) scheduleDirectoryRefresh(event.oldParentPath);
 }
@@ -240,130 +263,67 @@ onMounted(async () => {
   if (ui.workspaceRoot) await loadDirectory(ui.workspaceRoot, true);
 });
 
-watch(
-  () => ui.workspaceRoot,
-  async (root, previousRoot) => {
-    if (!root) {
-      registeredWorkspaceRoot = null;
-      treeChildren.value = {};
-      ui.expandedDirectories = [];
-      return;
-    }
-    if (root === previousRoot) return;
-    try {
-      const restored = root === registeredWorkspaceRoot
-        ? { path: root }
-        : await setWorkspaceRoot(root);
-      registeredWorkspaceRoot = restored.path;
-      if (restored.path !== ui.workspaceRoot) ui.workspaceRoot = restored.path;
-      treeChildren.value = {};
-      ui.expandedDirectories = [];
-      await loadDirectory(restored.path, true);
-    } catch (error) {
-      console.error("Failed to restore workspace", error);
-      ui.statusText = "工作目录恢复失败";
-    }
-  },
-);
-
-onBeforeUnmount(() => {
-  unlistenWorkspace?.();
-  if (refreshTimer) window.clearTimeout(refreshTimer);
+watch(() => ui.workspaceRoot, async (root, previousRoot) => {
+  if (!root) { registeredWorkspaceRoot = null; treeChildren.value = {}; ui.expandedDirectories = []; return; }
+  if (root === previousRoot) return;
+  try {
+    const restored = root === registeredWorkspaceRoot ? { path: root } : await setWorkspaceRoot(root);
+    registeredWorkspaceRoot = restored.path;
+    if (restored.path !== ui.workspaceRoot) ui.workspaceRoot = restored.path;
+    treeChildren.value = {};
+    ui.expandedDirectories = [];
+    await loadDirectory(restored.path, true);
+  } catch (error) { console.error("Failed to restore workspace", error); ui.statusText = "工作目录恢复失败"; }
 });
+
+onBeforeUnmount(() => { unlistenWorkspace?.(); if (refreshTimer) window.clearTimeout(refreshTimer); });
 </script>
 
 <template>
   <aside class="outline-sidebar" aria-label="侧栏" :aria-hidden="!ui.sidebarVisible">
     <div class="sidebar-brand">Zphyr</div>
-    <div class="sidebar-tabs" role="tablist" aria-label="侧栏视图">
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="ui.sidebarTab === 'files'"
-        :class="{ 'is-active': ui.sidebarTab === 'files' }"
-        @click="ui.sidebarTab = 'files'"
-      >
-        文件
-      </button>
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="ui.sidebarTab === 'outline'"
-        :class="{ 'is-active': ui.sidebarTab === 'outline' }"
-        @click="ui.sidebarTab = 'outline'"
-      >
-        大纲
-      </button>
-    </div>
-
-    <section v-if="ui.sidebarTab === 'files'" class="workspace-panel" role="tabpanel">
-      <div class="workspace-toolbar">
-        <button type="button" title="选择工作目录" @click="selectWorkspace">
-          选择目录
-        </button>
-      </div>
-      <div v-if="ui.workspaceRoot" class="workspace-root" :title="ui.workspaceRoot">
-        {{ workspaceName }}
-      </div>
-      <div v-if="!ui.workspaceRoot" class="sidebar-empty">尚未选择工作目录</div>
-      <div v-else class="document-tree" role="tree" aria-label="工作区文件">
-        <button
-          v-for="row in visibleWorkspaceNodes"
-          :key="row.node.path"
-          type="button"
-          role="treeitem"
-          class="workspace-tree__item"
-          :class="{
-            'is-selected': row.node.path === ui.selectedTreePath,
-            'is-directory': row.node.isDirectory,
-            'is-muted': !row.node.isDirectory && !row.node.isMarkdown,
-          }"
-          :aria-expanded="row.node.isDirectory ? ui.expandedDirectories.includes(row.node.path) : undefined"
-          :aria-selected="row.node.path === ui.selectedTreePath"
-          :style="{ '--tree-depth': row.depth }"
-          :title="row.node.path"
-          @click="activateNode(row.node)"
-          @contextmenu="showNodeMenu($event, row.node)"
-        >
-          <span class="workspace-tree__chevron" aria-hidden="true">
-            {{ row.node.isDirectory ? (ui.expandedDirectories.includes(row.node.path) ? "⌄" : "›") : "" }}
-          </span>
-          <span
-            class="workspace-tree__kind"
-            :class="row.node.isDirectory ? 'is-folder' : 'is-file'"
-            aria-hidden="true"
-          >
-            <img
-              :key="`${row.node.path}:${ui.expandedDirectories.includes(row.node.path)}`"
-              :src="workspaceIcon(row.node)"
-              alt=""
-            >
-            <img
-              v-if="workspaceOpeningIcon(row.node)"
-              class="workspace-tree__opening-icon"
-              :src="workspaceOpeningIcon(row.node) ?? undefined"
-              alt=""
-            >
-          </span>
-          <span class="workspace-tree__label">{{ row.node.name }}</span>
-        </button>
-      </div>
-    </section>
-
-    <section v-else class="outline-panel" role="tabpanel">
-      <div v-if="ui.outlineItems.length === 0" class="sidebar-empty">当前文档没有标题</div>
-      <button
-        v-for="item in ui.outlineItems"
-        :key="item.id"
-        type="button"
-        class="outline-sidebar__item"
-        :class="{ 'is-active': item.id === ui.activeOutlineId }"
-        :style="{ '--outline-level': item.level }"
-        :title="item.title"
-        @click="emit('selectOutline', item)"
-      >
-        {{ item.title }}
-      </button>
-    </section>
+    <NTabs v-model:value="activeView" class="sidebar-tabs" type="segment" size="small" animated>
+      <NTabPane name="files" tab="文件">
+        <section class="workspace-panel">
+          <div class="workspace-toolbar">
+            <NTooltip><template #trigger><NButton size="small" @click="selectWorkspace">选择目录</NButton></template>选择工作目录</NTooltip>
+          </div>
+          <div v-if="ui.workspaceRoot" class="workspace-root" :title="ui.workspaceRoot">{{ workspaceName }}</div>
+          <div v-if="!ui.workspaceRoot" class="sidebar-empty">尚未选择工作目录</div>
+          <NTree
+            v-else
+            class="document-tree"
+            block-line virtual-scroll
+            :data="workspaceTreeData"
+            :expanded-keys="ui.expandedDirectories"
+            :selected-keys="ui.selectedTreePath ? [ui.selectedTreePath] : []"
+            :on-load="loadWorkspaceTreeOption"
+            :node-props="workspaceNodeProps"
+            :render-prefix="renderWorkspacePrefix"
+            @update:expanded-keys="updateExpanded"
+            @update:selected-keys="handleWorkspaceSelection"
+          />
+        </section>
+      </NTabPane>
+      <NTabPane name="outline" tab="大纲">
+        <section class="atomic-outline-panel" aria-label="文档大纲">
+          <div v-if="props.outlineItems.length === 0" class="sidebar-empty">当前文档没有标题</div>
+          <NTree
+            v-else
+            class="atomic-outline-tree"
+            block-line default-expand-all
+            :data="outlineTreeData"
+            :selected-keys="props.activeOutlineId ? [props.activeOutlineId] : []"
+            @update:selected-keys="(_keys, options) => options[0] && emit('selectOutline', (options[0] as OutlineTreeOption).rawItem)"
+          />
+        </section>
+      </NTabPane>
+    </NTabs>
+    <NDropdown
+      trigger="manual" placement="bottom-start"
+      :x="menuX" :y="menuY" :show="menuVisible" :options="menuOptions"
+      @select="(key) => { const node = menuNode; menuVisible = false; if (node) runNodeAction(key as WorkspaceMenuAction, node) }"
+      @clickoutside="menuVisible = false"
+    />
   </aside>
 </template>

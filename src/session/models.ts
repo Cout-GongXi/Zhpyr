@@ -1,5 +1,12 @@
-import type { EditorMode } from "../editor/create-editor";
-import type { ThemeId } from "../theme";
+import type { EditorMode } from "../editor/core/create-editor";
+import {
+  isDarkThemeId,
+  isLightThemeId,
+  type ColorMode,
+  type DarkThemeId,
+  type LightThemeId,
+} from "../theme";
+import type { StartupBehavior } from "../stores/ui";
 
 export type DocumentLoadingState = "idle" | "streaming" | "restoring" | "error";
 
@@ -34,13 +41,20 @@ export interface PersistedTab {
 }
 
 export interface PersistedUiSettings {
-  theme: ThemeId;
+  colorMode: ColorMode;
+  lightTheme: LightThemeId;
+  darkTheme: DarkThemeId;
   fontFamily: string;
+  fontSize: number;
+  documentZoom: number;
+  enableModWheelZoom: boolean;
   defaultEditorMode: EditorMode;
   sidebarVisible: boolean;
-  restoreLastSession: boolean;
-  /** Optional to preserve sessions written before this preference existed. */
-  defaultOpenDirectory?: string | null;
+  showSidebarOnStartup: boolean;
+  startupBehavior: StartupBehavior;
+  startupDirectory: string | null;
+  autoSaveOnTabSwitch: boolean;
+  autoSaveOnWindowBlur: boolean;
 }
 
 export interface PersistedAppSession {
@@ -53,24 +67,101 @@ export interface PersistedAppSession {
   drafts: PersistedDraftReference[];
 }
 
-export const APP_SESSION_SCHEMA_VERSION = 1;
+export const APP_SESSION_SCHEMA_VERSION = 3;
 
-export function isPersistedAppSession(value: unknown): value is PersistedAppSession {
-  if (!value || typeof value !== "object") return false;
-  const session = value as Partial<PersistedAppSession>;
-  return session.schemaVersion === APP_SESSION_SCHEMA_VERSION &&
+interface V2UiSettings {
+  theme: "light" | "dark";
+  fontFamily: string;
+  defaultEditorMode: "wysiwyg" | "source";
+  sidebarVisible: boolean;
+  restoreLastSession: boolean;
+  defaultOpenDirectory?: string | null;
+}
+
+interface V1UiSettings extends Omit<V2UiSettings, "defaultEditorMode"> {
+  defaultEditorMode: "typora" | "source";
+}
+
+interface LegacySession {
+  schemaVersion: 1 | 2;
+  workspace: string | null;
+  tabs: PersistedTab[];
+  tabOrder: string[];
+  activeTabId: string | null;
+  ui: V1UiSettings | V2UiSettings;
+  drafts: PersistedDraftReference[];
+}
+
+function hasSessionShape(session: Partial<PersistedAppSession> | Partial<LegacySession>): boolean {
+  return (
     (session.workspace === null || typeof session.workspace === "string") &&
     Array.isArray(session.tabs) &&
     Array.isArray(session.tabOrder) &&
     (session.activeTabId === null || typeof session.activeTabId === "string") &&
     Array.isArray(session.drafts) &&
     !!session.ui &&
-    typeof session.ui === "object";
+    typeof session.ui === "object"
+  );
 }
 
-export function emptyPersistedAppSession(
-  ui: PersistedUiSettings,
-): PersistedAppSession {
+export function isPersistedAppSession(value: unknown): value is PersistedAppSession {
+  if (!value || typeof value !== "object") return false;
+  const session = value as Partial<PersistedAppSession>;
+  if (session.schemaVersion !== APP_SESSION_SCHEMA_VERSION || !hasSessionShape(session)) return false;
+  const ui = session.ui;
+  return !!ui &&
+    (ui.defaultEditorMode === "wysiwyg" || ui.defaultEditorMode === "source") &&
+    (ui.colorMode === "light" || ui.colorMode === "dark") &&
+    isLightThemeId(ui.lightTheme) &&
+    isDarkThemeId(ui.darkTheme) &&
+    typeof ui.fontFamily === "string" &&
+    typeof ui.fontSize === "number" &&
+    typeof ui.documentZoom === "number" &&
+    typeof ui.enableModWheelZoom === "boolean" &&
+    typeof ui.sidebarVisible === "boolean" &&
+    typeof ui.showSidebarOnStartup === "boolean" &&
+    ["specific-directory", "new-file", "last-workspace-files", "last-file"].includes(ui.startupBehavior) &&
+    (ui.startupDirectory === null || typeof ui.startupDirectory === "string") &&
+    typeof ui.autoSaveOnTabSwitch === "boolean" &&
+    typeof ui.autoSaveOnWindowBlur === "boolean";
+}
+
+export function migratePersistedAppSession(value: unknown): PersistedAppSession | null {
+  if (isPersistedAppSession(value)) return value;
+  if (!value || typeof value !== "object") return null;
+  const legacy = value as Partial<LegacySession>;
+  if (!hasSessionShape(legacy) || (legacy.schemaVersion !== 1 && legacy.schemaVersion !== 2)) return null;
+  const legacyUi = legacy.ui as V1UiSettings | V2UiSettings;
+  const mode = legacyUi.defaultEditorMode === "typora" ? "wysiwyg" : legacyUi.defaultEditorMode;
+  if (mode !== "wysiwyg" && mode !== "source") return null;
+  const colorMode: ColorMode = legacyUi.theme === "dark" ? "dark" : "light";
+  return {
+    schemaVersion: APP_SESSION_SCHEMA_VERSION,
+    workspace: legacy.workspace ?? null,
+    tabs: legacy.tabs ?? [],
+    tabOrder: legacy.tabOrder ?? [],
+    activeTabId: legacy.activeTabId ?? null,
+    drafts: legacy.drafts ?? [],
+    ui: {
+      colorMode,
+      lightTheme: "paper",
+      darkTheme: "night",
+      fontFamily: typeof legacyUi.fontFamily === "string" ? legacyUi.fontFamily : "system",
+      fontSize: 17,
+      documentZoom: 100,
+      enableModWheelZoom: false,
+      defaultEditorMode: mode,
+      sidebarVisible: Boolean(legacyUi.sidebarVisible),
+      showSidebarOnStartup: Boolean(legacyUi.sidebarVisible),
+      startupBehavior: legacyUi.restoreLastSession ? "last-workspace-files" : "new-file",
+      startupDirectory: legacyUi.defaultOpenDirectory ?? null,
+      autoSaveOnTabSwitch: false,
+      autoSaveOnWindowBlur: false,
+    },
+  };
+}
+
+export function emptyPersistedAppSession(ui: PersistedUiSettings): PersistedAppSession {
   return {
     schemaVersion: APP_SESSION_SCHEMA_VERSION,
     workspace: null,

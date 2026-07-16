@@ -51,7 +51,7 @@ describe("phase four sidebar shell", () => {
     expect(pane).toContain("setPointerCapture(event.pointerId)");
     expect(pane).toContain("window.requestAnimationFrame(applyPendingSidebarWidth)");
     expect(pane).toContain("ui.setSidebarWidth(ui.sidebarWidth, true)");
-    expect(pane).toContain("view.requestMeasure()");
+    expect(pane).toContain("editorView.value?.requestMeasure()");
     expect(pane).not.toContain("scrollTop");
     expect(resizeHandler).not.toContain("dispatch({");
   });
@@ -65,23 +65,26 @@ describe("phase four sidebar shell", () => {
     expect(css).toContain(".sidebar-backdrop");
     expect(css).toContain(".is-scrolling");
     expect(css).toContain("prefers-reduced-motion: reduce");
-    expect(css).toContain(".cm-md-table-widget");
-    expect(css).toContain(".cm-md-mermaid-widget");
-    expect(css).toContain(".cm-md-math-widget-block");
+    const atomicCss = readSource("packages/atomic-editor/src/styles/inline-preview.css");
+    expect(atomicCss).toContain(".cm-atomic-table");
+    expect(atomicCss).toContain(".cm-atomic-image");
   });
 
-  it("extends the outline sidebar through the titlebar row", () => {
+  it("extends the file sidebar through the titlebar row", () => {
     const sidebar = readSource("src/components/SidebarPanel.vue");
-    const contextMenu = readSource("src/workspace/context-menu.ts");
     const css = readSource("src/styles/app.css");
 
-    expect(sidebar).toContain('role="tablist"');
     expect(sidebar).toContain("文件");
     expect(sidebar).toContain("大纲");
+    expect(sidebar).toContain("props.outlineItems");
+    expect(sidebar).toContain("emit('selectOutline', (options[0] as OutlineTreeOption).rawItem)");
     expect(sidebar).toContain('<div class="sidebar-brand">Zphyr</div>');
-    expect(sidebar).toContain("showWorkspaceNodeMenu");
-    expect(contextMenu).toContain("打开文件位置");
-    expect(contextMenu).toContain("显示文件属性");
+    expect(sidebar).toContain("<NTree");
+    expect(sidebar).toContain(':on-load="loadWorkspaceTreeOption"');
+    expect(sidebar).toContain("virtual-scroll");
+    expect(sidebar).toContain("<NDropdown");
+    expect(sidebar).toContain("打开文件位置");
+    expect(sidebar).toContain("显示文件属性");
     expect(sidebar).not.toContain("<select");
     expect(sidebar).not.toContain("window.prompt");
     expect(css).toContain("grid-template-rows: 42px minmax(0, 1fr)");

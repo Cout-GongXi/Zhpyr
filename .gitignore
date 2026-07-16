@@ -1,19 +1,46 @@
+# Dependencies and package-manager caches
 node_modules/
+.npm/
+.pnpm-store/
+.yarn/
+
+# Frontend and Rust build output
 dist/
 src-tauri/target/
-milkup-main/
-.DS_Store
-Thumbs.db
-Desktop.ini
+target/
+coverage/
+*.tsbuildinfo
+
+# Test, benchmark, and temporary output
+playwright-report/
+test-results/
+benchmark-results/
+tmp/
+.tmp/
 *.log
 *.tmp
 *.temp
 *.swp
 *.swo
-coverage/
-playwright-report/
-test-results/
-tmp/
-.tmp/
+
+# Local environment and editor settings
+.env
+.env.*
+!.env.example
 .idea/
 .vscode/
+.fleet/
+
+# Platform metadata and local installer output
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+*.dmg
+*.msi
+*.app
+*-setup.exe
+
+# Local reference projects and private workspace state
+milkup-main/
+.codex/

@@ -7,7 +7,6 @@ These rules apply to the entire repository.
 - Keep Tauri, Vue 3, CodeMirror 6, Rust Rope synchronization, and Markdown as the only editable source of truth.
 - Vue and Pinia may store serializable UI/session metadata, but never a second copy of document text.
 - Preserve IME composition guards and incremental UTF-16/revision synchronization.
-- Do not restore scroll positions with pixel `scrollTop`; preserve document positions and CodeMirror state instead.
 - `milkup-main/` is a local MIT-licensed product reference only. It must remain ignored and its source must not be copied into Zphyr.
 
 ## Required documentation

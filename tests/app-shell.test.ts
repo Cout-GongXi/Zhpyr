@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { createPinia, setActivePinia } from "pinia";
 import { describe, expect, it } from "vitest";
@@ -14,16 +14,20 @@ describe("phase three application shell", () => {
     const ui = useUiStore();
 
     ui.toggleTheme();
-    expect(ui.themeId).toBe("dark");
+    expect(ui.colorMode).toBe("dark");
+    expect(ui.themeId).toBe("night");
     ui.toggleTheme();
-    expect(ui.themeId).toBe("light");
+    expect(ui.colorMode).toBe("light");
+    expect(ui.themeId).toBe("paper");
     expect("document" in ui).toBe(false);
   });
 
   it("exposes an accessible icon-only theme control in the titlebar", () => {
     const app = readSource("src/App.vue");
 
-    expect(app).toContain('class="titlebar__icon-button"');
+    expect(app).toContain("<NButton");
+    expect(app).toContain("quaternary circle");
+    expect(app).toContain("<NTooltip");
     expect(app).toContain("appCommands.execute('view.toggleTheme')");
     expect(app).toContain(":aria-label=");
   });
@@ -63,6 +67,7 @@ describe("phase three application shell", () => {
   it("integrates document tabs into the single top titlebar", () => {
     const app = readSource("src/App.vue");
     const tabs = readSource("src/components/DocumentTabBar.vue");
+    const settings = readSource("src/components/SettingsPanel.vue");
     const css = readSource("src/styles/app.css");
     const headerStart = app.indexOf('<header');
     const headerEnd = app.indexOf('</header>');
@@ -70,12 +75,58 @@ describe("phase three application shell", () => {
 
     expect(tabbar).toBeGreaterThan(headerStart);
     expect(tabbar).toBeLessThan(headerEnd);
-    expect(app).toContain("titlebar__sidebar-toggle");
-    expect(app).toContain("titlebar__new-document");
-    expect(app).toContain("@tab-menu=\"editorPane?.showTabContextMenu\"");
-    expect(tabs).toContain("@contextmenu.prevent.stop");
+    expect(app).toContain("<NConfigProvider");
+    expect(app).toContain('class="app-provider"');
+    expect(app).toContain("<NDialogProvider>");
+    expect(app).toContain("<NMessageProvider");
+    expect(app).toContain("@tab-menu-action=\"editorPane?.runTabContextAction\"");
+    expect(tabs).toContain("@contextmenu");
+    expect(tabs).toContain("<NDropdown");
+    expect(tabs).toContain("<NTabs");
+    expect(tabs).toContain(':tabs-padding="0"');
+    expect(tabs).toContain(":tab-props=");
+    expect(tabs).toContain("new ResizeObserver(measureTabWidth)");
+    expect(tabs).toContain("TAB_MIN_WIDTH = 88");
+    expect(tabs).toContain("TAB_MAX_WIDTH = 172");
     expect(tabs).not.toContain("document-tabbar__new");
-    const closeRule = css.match(/\.document-tab__close\s*\{([^}]*)\}/s)?.[1] ?? "";
-    expect(closeRule).toContain("background: transparent");
+    expect(css).toContain(".document-tabbar .n-tabs");
+    expect(app).toContain("'is-macos': isMacDesktop");
+    expect(css).toContain(".app-shell.is-macos:not(.is-sidebar-visible) .titlebar");
+    const tabWrapperRule = css.match(/\.document-tabbar \.n-tabs-tab-wrapper\s*\{([^}]*)\}/s)?.[1] ?? "";
+    const tabLabelRule = css.match(/\.document-tabbar \.n-tabs-tab__label\s*\{([^}]*)\}/s)?.[1] ?? "";
+    expect(tabWrapperRule).toContain("min-width: var(--document-tab-width, 172px)");
+    expect(tabWrapperRule).toContain("max-width: var(--document-tab-width, 172px)");
+    expect(tabWrapperRule).toContain("flex: 0 0 var(--document-tab-width, 172px)");
+    expect(tabLabelRule).toContain("overflow: hidden");
+    expect(css).toContain("text-overflow: ellipsis");
+    const providerRule = css.match(/\.app-provider\s*\{([^}]*)\}/s)?.[1] ?? "";
+    const shellRule = css.match(/\.app-shell\s*\{([^}]*)\}/s)?.[1] ?? "";
+    expect(providerRule).toContain("height: 100%");
+    expect(providerRule).toContain("overflow: hidden");
+    expect(shellRule).toContain("height: 100%");
+    expect(shellRule).toContain("overflow: hidden");
+    expect(settings).toContain('content-class="settings-panel__content"');
+    expect(css).toContain(".settings-panel__content");
+    expect(css).not.toContain(".app-input-dialog");
+  });
+
+  it("uses Naive UI for Vue interaction controls", () => {
+    const vueSources = readdirSync(resolve("src/components"))
+      .filter((name) => name.endsWith(".vue"))
+      .map((name) => readSource(`src/components/${name}`))
+      .concat(readSource("src/App.vue"));
+    const templates = vueSources.map((source) => source.split("<template>")[1] ?? "").join("\n");
+
+    expect(templates).not.toMatch(/<(button|input|select|textarea|form)(?:\s|>)/i);
+    expect(vueSources.join("\n")).not.toMatch(/window\.(confirm|alert|prompt)\s*\(/);
+  });
+
+  it("keeps optional code grammars outside the initial CodeMirror chunk", () => {
+    const viteConfig = readSource("vite.config.ts");
+
+    expect(viteConfig).toContain("codemirrorCorePackages");
+    expect(viteConfig).toContain('"@codemirror/lang-markdown"');
+    expect(viteConfig).not.toContain('id.includes("/node_modules/@codemirror/")');
+    expect(viteConfig).not.toContain('id.includes("/node_modules/@lezer/")');
   });
 });

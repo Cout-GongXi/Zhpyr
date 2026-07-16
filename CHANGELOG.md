@@ -1,38 +1,68 @@
 # Changelog
 
-All notable changes to Zphyr are documented here. The project follows Keep a Changelog structure while the public API remains pre-1.0.
+All notable changes to Zphyr are documented here. The project follows Keep a Changelog structure and Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-07-16
+
+Zphyr 的首个正式版本。该版本完成 Atomic Editor 干净迁移、Naive UI 桌面外壳、跨平台文件与会话能力、六套主题、表格/代码/图片/数学公式/Mermaid/HTML 所见即所得体验，以及 10–20MiB Markdown 的大文档性能路径。
+
 ### Added
 
+- GitHub Actions 正式发布矩阵：macOS Apple Silicon DMG、macOS Intel DMG、Windows x64 NSIS 与 MSI。
+- 完整的 v1.0.0 产品 README、跨平台安装说明和发布安全提示。
+
+- Naive UI application shell and feedback services, six selectable light/dark themes, system-font controls, document-only zoom, and a resizable Typora-style settings modal.
+- Atomic table alignment toolbar, confirmed 10×10 size picker, table deletion, wrapped fixed-layout cells, and fenced-code language/copy headers.
+- Four startup behaviors plus serialized tab-switch/window-blur autosave with untitled recovery drafts.
+- Atomic-native image file selection, native/DOM drag-and-drop, clipboard image import, asset context actions, and file operations that follow Markdown undo/redo.
+- Repository-owned Atomic Editor 0.6.2 fork with framework-neutral live preview, table editing, local images, image scaling, platform facets, and upstream license metadata.
+- Viewport-local inline preview, incremental block-decoration growth, and a real 1/10/20MiB Chromium performance gate.
+- Session schema v3 migration from legacy themes, `typora`, `restoreLastSession`, and default-directory settings while preserving tabs and dirty drafts.
+- Atomic incremental outline/footnote index, outline sidebar navigation, and WYSIWYG footnote widgets with reference/definition round trips and diagnostics.
+- Atomic-native inline/block math, lazy Mermaid diagrams, and sanitized Shadow DOM HTML block previews.
 - Repository-wide documentation gate, tracked pre-commit hook, and CI quality workflow.
-- Workspace tree, source mode, semantic themes, local asset operations, expanded code-language support, and stable full-document Typora decoration architecture.
-- Document-session manager foundation with independent CodeMirror state, sync, outline, source anchor, conflict state, and Widget geometry registry.
+- Workspace tree, source mode, semantic themes, local asset operations, and document-session foundations.
+- Document-session manager with independent CodeMirror state, sync, source anchor, and conflict state.
 - Multi-tab application shell, app-data session metadata, atomic Rope drafts, shared native/UI command registry, and first-round settings.
 - Real Chrome scroll regression for generated 1 MiB and 20 MiB mixed Markdown fixtures.
-- Saved document tabs now expose the same native Markdown file context menu as workspace-tree files.
+- Saved document tabs and workspace files now expose matching Naive UI dropdown actions.
 
 ### Changed
 
+- Fenced code now uses CodeMirror's official lazy language registry for 140+ grammars, with per-theme syntax tokens and an additional `.env` alias mapped to the properties grammar.
+- Vue interaction controls and context menus now use explicitly imported Naive UI components; Atomic widgets remain framework-neutral DOM owned by the editor kernel.
+- Atomic Editor is now the only WYSIWYG core; source mode reconfigures the same `EditorState` and preserves Markdown, selection, and history.
+- Table typing patches only the active Markdown row, and table/image transactions share the existing Rope revision pipeline.
+- Streamed documents load in lightweight source mode and enable Atomic after the final chunk.
+- Outline and footnote positions now follow each tab's immutable Atomic state; normal edits only rescan affected lines and fenced-code markers trigger a safe full-index fallback.
+- KaTeX, Mermaid, and DOMPurify are owned by the private Atomic package; rich blocks reveal their Markdown source on activation, enforce renderer size/security limits, and defer block math/Mermaid rendering above 512KiB.
 - Vitest is limited to Zphyr's own `tests/**/*.test.ts` suite.
 - Workspace trash behavior is injectable in Rust tests and no longer requires Finder.
-- Async block widgets keep fixed outer geometry; measurements no longer dispatch decoration rebuild transactions.
 - Document tabs now share the single top titlebar; sidebar spacing, close controls, active sidebar styling, and status metadata were simplified.
 - README now follows the conventional project, installation, usage, contributing, and license structure.
-- Code-block language and copy controls now occupy the top-left and top-right header positions; successful copies show a temporary check icon.
 - The new-document action now lives with the icon-only controls at the right side of the titlebar.
-- Code-block language selection now supports arrow-key navigation, Enter, and Escape; the workspace tree now uses animated folder and Markdown file icons.
+- The workspace tree now uses animated folder and Markdown file icons.
 - Settings now group visual and startup preferences, including whether to restore documents and which directory the file picker opens first.
 
 ### Fixed
 
-- Normalized Typora heading, fenced code, math, table, and HTML source lines to one fixed line box and disabled native browser scroll anchoring to prevent reverse movement while CodeMirror measures offscreen content.
-- Removed oversized image placeholders by applying intrinsic image geometry to stable `object-fit` boxes, and made native-menu scale changes request an immediate CodeMirror measurement.
+- Prevented collapsed macOS tabs from overlapping the traffic-light controls, made document tabs shrink between fixed readability bounds with ellipsized names, and centered the exact current selection when switching source/WYSIWYG mode.
+- Centered scaled image previews and kept right-click scaling from leaving only active HTML source; fenced code now uses the document background, a stronger full rounded border, balanced line-leading padding, and protects its hidden language fence from body Backspace.
+- Removed the fenced-code left rail, normalized its trailing rhythm to one line, themed body-mounted Atomic image menus in light mode, and restored scaled-image source reveal on click.
+- Restored the full-height Naive UI provider chain so the sidebar, titlebar controls, CodeMirror scroll container, and cursor geometry remain anchored to the desktop viewport.
+- Native Cut, Copy, Paste, and Select All roles no longer conflict with the app shortcut dispatcher; table cells commit plain-text clipboard edits as Markdown transactions.
+- Removed synthetic editor tail padding and request a controlled CodeMirror measure after theme, font, zoom, sidebar, and table-size changes.
+- IME composition now freezes Atomic decoration rebuilds and table commits until one post-composition refresh.
+- Local images continue to use the canonicalized Rust asset reader without exposing a general file protocol.
 - Triple-click selection now stops at the current line end instead of including the next line's first position.
-- Isolated delayed Typora, outline, and footnote refreshes between document tabs.
 - Guard shared EditorView state with a document identity check so an obsolete callback cannot make one tab display another document.
-- Restore geometry-stable Mermaid, display-math, table, and HTML widgets; oversized content now scales inside the block instead of changing scroll height or opening internal scrollbars.
+
+### Removed
+
+- The complete custom `src/editor/markdown/**` WYSIWYG implementation, Typora CSS/naming, Vue table overlay, widget geometry registry, old viewport parser, and their internal tests.
+- Legacy KaTeX/Mermaid/DOMPurify integrations, unused code-language bundles, and all application-layer rich-preview modules. The current renderer dependencies are isolated inside the Atomic fork.
 
 ## [0.1.0] - 2026-07-15
 

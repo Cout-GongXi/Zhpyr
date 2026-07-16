@@ -1,7 +1,7 @@
 import type { DocumentSessionManager } from "./document-session-manager";
 import {
   APP_SESSION_SCHEMA_VERSION,
-  isPersistedAppSession,
+  migratePersistedAppSession,
   type PersistedAppSession,
   type PersistedUiSettings,
 } from "./models";
@@ -61,5 +61,5 @@ export async function persistDocumentSessions(
 
 export async function readPersistedDocumentSessions(): Promise<PersistedAppSession | null> {
   const value = await loadAppSession();
-  return isPersistedAppSession(value) ? value : null;
+  return migratePersistedAppSession(value);
 }
