@@ -113,7 +113,7 @@ let disposeFontReady: (() => void) | undefined;
 const commandDisposers: Array<() => void> = [];
 const ui = useUiStore();
 const scrollActivityTimers = new Map<HTMLElement, number>();
-let editorScrollMeasureFrame = 0;
+let editorScrollRecoveryTimer = 0;
 let resizePointerId: number | undefined;
 let resizeStartX = 0;
 let resizeStartWidth = 0;
@@ -228,14 +228,24 @@ function queueSessionPersistence(): Promise<unknown> {
 function handleScrollActivity(event: Event): void {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return;
-  // A WebView scroll can move before CodeMirror's virtual viewport catches up,
-  // briefly exposing an unpainted strip. Coalesce one measure per frame so the
-  // height map and rendered viewport stay synchronized during fast scrolling.
-  if (target === editorView.value?.scrollDOM && !editorScrollMeasureFrame) {
-    editorScrollMeasureFrame = window.requestAnimationFrame(() => {
-      editorScrollMeasureFrame = 0;
-      editorView.value?.requestMeasure();
-    });
+  // CodeMirror already measures ordinary scrolling. Forcing another measure
+  // every frame can turn a fast wheel gesture into a long main-thread task on
+  // slower WebViews. After scrolling settles, only recover when the rendered
+  // viewport genuinely leaves an unpainted strip inside the scroller.
+  if (target === editorView.value?.scrollDOM) {
+    if (editorScrollRecoveryTimer) window.clearTimeout(editorScrollRecoveryTimer);
+    editorScrollRecoveryTimer = window.setTimeout(() => {
+      editorScrollRecoveryTimer = 0;
+      const view = editorView.value;
+      if (!view || target !== view.scrollDOM) return;
+      const scrollerRect = target.getBoundingClientRect();
+      const first = view.coordsAtPos(view.viewport.from);
+      const last = view.coordsAtPos(view.viewport.to);
+      const missingTop = view.viewport.from > 0 && (!first || first.top > scrollerRect.top + 2);
+      const missingBottom = view.viewport.to < view.state.doc.length
+        && (!last || last.bottom < scrollerRect.bottom - 2);
+      if (missingTop || missingBottom) view.requestMeasure();
+    }, 80);
   }
   target.classList.add("is-scrolling");
   const existing = scrollActivityTimers.get(target);
@@ -1323,8 +1333,8 @@ onBeforeUnmount(() => {
   delete window.__ZPHYR_SCROLL_TEST__;
   delete window.__ZPHYR_TRANSACTION_AUDIT__;
   if (resizeFrame) window.cancelAnimationFrame(resizeFrame);
-  if (editorScrollMeasureFrame) window.cancelAnimationFrame(editorScrollMeasureFrame);
-  editorScrollMeasureFrame = 0;
+  if (editorScrollRecoveryTimer) window.clearTimeout(editorScrollRecoveryTimer);
+  editorScrollRecoveryTimer = 0;
   for (const timer of scrollActivityTimers.values()) window.clearTimeout(timer);
   scrollActivityTimers.clear();
 });

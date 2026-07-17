@@ -151,6 +151,15 @@ describe("phase three application shell", () => {
     expect(css).toContain("justify-content: flex-start");
   });
 
+  it("recovers stale editor viewports without measuring every scroll frame", () => {
+    const pane = readSource("src/components/EditorPane.vue");
+
+    expect(pane).toContain("editorScrollRecoveryTimer = window.setTimeout");
+    expect(pane).toContain("view.viewport.to < view.state.doc.length");
+    expect(pane).toContain("if (missingTop || missingBottom) view.requestMeasure()");
+    expect(pane).not.toContain("editorScrollMeasureFrame");
+  });
+
   it("keeps optional code grammars outside the initial CodeMirror chunk", () => {
     const viteConfig = readSource("vite.config.ts");
 
