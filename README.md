@@ -18,7 +18,7 @@
 
 Zphyr 是面向 macOS 与 Windows 的现代 Markdown 编辑器。它以 Markdown 作为唯一用户数据源，在同一个 CodeMirror 6 `EditorState` 中提供所见即所得与源码模式，并通过 Rust Rope 处理大文件、增量同步和原子保存。
 
-v1.0.0 完成了编辑内核的干净迁移：旧 CodeMirror WYSIWYG 实现已移除，仓库内维护的 Atomic Editor 成为唯一所见即所得核心。应用继续使用 Tauri 2、Vue 3 和 Naive UI，不引入 ProseMirror、Milkdown 或第二份文档状态。
+当前发布的 v1.0.0 是完整修订版：在完成 Atomic Editor 干净迁移的基础上，补齐了中文右键菜单、Markdown 文件关联与拖放、多窗口标签移交、剪贴板图片、侧边栏文件操作、可靠的标签关闭和代码围栏输入体验。旧 CodeMirror WYSIWYG 实现已移除，仓库内维护的 Atomic Editor 是唯一所见即所得核心；应用继续使用 Tauri 2、Vue 3 和 Naive UI，不引入 ProseMirror、Milkdown 或第二份文档状态。
 
 ## 下载
 
@@ -30,7 +30,7 @@ v1.0.0 完成了编辑内核的干净迁移：旧 CodeMirror WYSIWYG 实现已�
 | macOS | `.dmg` | Intel（x86_64） |
 | Windows | `-setup.exe` / `.msi` | x86_64 |
 
-当前 v1.0.0 安装包没有商业代码签名证书：
+v1.0.0 安装包由 GitHub Actions 从本仓库的 `v1.0.0` 标签构建，当前没有商业代码签名证书：
 
 - macOS 首次启动时，可能需要右键 Zphyr 选择“打开”，或在“系统设置 → 隐私与安全性”中允许启动。
 - Windows 可能显示 Microsoft Defender SmartScreen 提示，请确认安装包来自本仓库的正式 Release。

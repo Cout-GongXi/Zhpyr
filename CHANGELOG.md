@@ -4,30 +4,15 @@ All notable changes to Zphyr are documented here. The project follows Keep a Cha
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-07-17
+
+Zphyr 的首个正式版本。当前修订版完成 Atomic Editor 干净迁移、Naive UI 桌面外壳、跨平台文件与会话能力、完整桌面交互、六套主题、表格/代码/图片/数学公式/Mermaid/HTML 所见即所得体验，以及 10–20MiB Markdown 的大文档性能路径。
+
 ### Added
 
 - Markdown file associations, single-instance external-open routing, native Markdown drops, and lossless editable tab detachment.
 - Inline workspace creation/rename, guarded drag moves, and localized application context menus.
 - Tab context actions for closing every tab or only the tabs to the right, with one dirty-batch decision.
-
-### Changed
-
-- Clipboard images now use UUID asset names and a Tauri clipboard fallback; source/WYSIWYG font and zoom settings share the same variables.
-- The titlebar and controls are 28px, action buttons use rounded-square hover surfaces, and the reading column and heading hierarchy are responsive.
-- Adjacent empty code fences remain editable through their language token and render only after Enter creates a body line.
-
-### Fixed
-
-- Setext outline candidates are validated by the Markdown grammar, preventing list/thematic-break content from appearing as headings.
-- Untitled autosave now asks for a real path first and clearly distinguishes a recovery draft after cancellation.
-- Closing the last document now leaves an empty read-only editor instead of immediately recreating an untitled tab; pressed titlebar actions no longer retain a dark background.
-
-## [1.0.0] - 2026-07-16
-
-Zphyr 的首个正式版本。该版本完成 Atomic Editor 干净迁移、Naive UI 桌面外壳、跨平台文件与会话能力、六套主题、表格/代码/图片/数学公式/Mermaid/HTML 所见即所得体验，以及 10–20MiB Markdown 的大文档性能路径。
-
-### Added
-
 - GitHub Actions 正式发布矩阵：macOS Apple Silicon DMG、macOS Intel DMG、Windows x64 NSIS 与 MSI。
 - 完整的 v1.0.0 产品 README、跨平台安装说明和发布安全提示。
 
@@ -49,6 +34,9 @@ Zphyr 的首个正式版本。该版本完成 Atomic Editor 干净迁移、Naive
 
 ### Changed
 
+- Clipboard images now use UUID asset names and a Tauri clipboard fallback; source/WYSIWYG font and zoom settings share the same variables.
+- The titlebar and controls are 28px, action buttons use rounded-square hover surfaces, and the reading column and heading hierarchy are responsive.
+- Adjacent empty code fences remain editable through their language token and render only after Enter creates a body line.
 - Fenced code now uses CodeMirror's official lazy language registry for 140+ grammars, with per-theme syntax tokens and an additional `.env` alias mapped to the properties grammar.
 - Vue interaction controls and context menus now use explicitly imported Naive UI components; Atomic widgets remain framework-neutral DOM owned by the editor kernel.
 - Atomic Editor is now the only WYSIWYG core; source mode reconfigures the same `EditorState` and preserves Markdown, selection, and history.
@@ -66,6 +54,9 @@ Zphyr 的首个正式版本。该版本完成 Atomic Editor 干净迁移、Naive
 
 ### Fixed
 
+- Setext outline candidates are validated by the Markdown grammar, preventing list/thematic-break content from appearing as headings.
+- Untitled autosave now asks for a real path first and clearly distinguishes a recovery draft after cancellation.
+- Closing the last document now leaves an empty read-only editor instead of immediately recreating an untitled tab; pressed titlebar actions no longer retain a dark background.
 - Prevented collapsed macOS tabs from overlapping the traffic-light controls, made document tabs shrink between fixed readability bounds with ellipsized names, and centered the exact current selection when switching source/WYSIWYG mode.
 - Centered scaled image previews and kept right-click scaling from leaving only active HTML source; fenced code now uses the document background, a stronger full rounded border, balanced line-leading padding, and protects its hidden language fence from body Backspace.
 - Removed the fenced-code left rail, normalized its trailing rhythm to one line, themed body-mounted Atomic image menus in light mode, and restored scaled-image source reveal on click.
