@@ -155,6 +155,7 @@ describe("phase three application shell", () => {
     const pane = readSource("src/components/EditorPane.vue");
 
     expect(pane).toContain("editorScrollRecoveryTimer = window.setTimeout");
+    expect(pane).toContain("document.elementFromPoint");
     expect(pane).toContain("view.viewport.to < view.state.doc.length");
     expect(pane).toContain("if (missingTop || missingBottom) view.requestMeasure()");
     expect(pane).not.toContain("editorScrollMeasureFrame");

@@ -239,11 +239,15 @@ function handleScrollActivity(event: Event): void {
       const view = editorView.value;
       if (!view || target !== view.scrollDOM) return;
       const scrollerRect = target.getBoundingClientRect();
-      const first = view.coordsAtPos(view.viewport.from);
-      const last = view.coordsAtPos(view.viewport.to);
-      const missingTop = view.viewport.from > 0 && (!first || first.top > scrollerRect.top + 2);
+      const contentRect = view.contentDOM.getBoundingClientRect();
+      const probeX = Math.min(scrollerRect.right - 2, contentRect.left + 8);
+      const renderedAt = (y: number): boolean => {
+        const element = document.elementFromPoint(probeX, y);
+        return Boolean(element && element !== view.contentDOM && view.contentDOM.contains(element));
+      };
+      const missingTop = view.viewport.from > 0 && !renderedAt(scrollerRect.top + 2);
       const missingBottom = view.viewport.to < view.state.doc.length
-        && (!last || last.bottom < scrollerRect.bottom - 2);
+        && !renderedAt(scrollerRect.bottom - 2);
       if (missingTop || missingBottom) view.requestMeasure();
     }, 80);
   }
