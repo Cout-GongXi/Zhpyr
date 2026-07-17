@@ -16,25 +16,7 @@
   <a href="CHANGELOG.md">更新日志</a>
 </p>
 
-Zphyr 是面向 macOS 与 Windows 的现代 Markdown 编辑器。它以 Markdown 作为唯一用户数据源，在同一个 CodeMirror 6 `EditorState` 中提供所见即所得与源码模式，并通过 Rust Rope 处理大文件、增量同步和原子保存。
-
-当前发布的 v1.0.0 是完整修订版：在完成 Atomic Editor 干净迁移的基础上，补齐了中文右键菜单、Markdown 文件关联与拖放、多窗口标签移交、剪贴板图片、侧边栏文件操作、可靠的标签关闭和代码围栏输入体验。旧 CodeMirror WYSIWYG 实现已移除，仓库内维护的 Atomic Editor 是唯一所见即所得核心；应用继续使用 Tauri 2、Vue 3 和 Naive UI，不引入 ProseMirror、Milkdown 或第二份文档状态。
-
-## 下载
-
-前往 [GitHub Releases](https://github.com/Cout-GongXi/Zhpyr/releases/latest) 下载对应平台安装包：
-
-| 平台 | 安装包 | 架构 |
-| --- | --- | --- |
-| macOS | `.dmg` | Apple Silicon（aarch64） |
-| macOS | `.dmg` | Intel（x86_64） |
-| Windows | `-setup.exe` / `.msi` | x86_64 |
-
-v1.0.0 安装包由 GitHub Actions 从本仓库的 `v1.0.0` 标签构建，当前没有商业代码签名证书：
-
-- macOS 首次启动时，可能需要右键 Zphyr 选择“打开”，或在“系统设置 → 隐私与安全性”中允许启动。
-- Windows 可能显示 Microsoft Defender SmartScreen 提示，请确认安装包来自本仓库的正式 Release。
-- Windows 运行依赖 Microsoft Edge WebView2；受支持的现代 Windows 通常已预装。
+Zphyr 是面向 macOS 与 Windows 的现代 Markdown 编辑器。它以 Markdown 作为唯一数据源，在同一个 CodeMirror 6 `EditorState` 中提供所见即所得与源码模式，并通过 Rust Rope 处理大文件、增量同步和原子保存。
 
 ## 核心能力
 
@@ -50,44 +32,21 @@ v1.0.0 安装包由 GitHub Actions 从本仓库的 `v1.0.0` 标签构建，当�
 - **主题与外观**：六套浅色/深色主题、系统字体、字号和独立文档缩放，Naive UI 控件随主题统一变化。
 - **桌面文件安全**：原子保存、外部变更检测、自动保存策略和未命名恢复草稿。
 
-## 编辑体验
+## 下载
 
-### 表格
+前往 [GitHub Releases](https://github.com/Cout-GongXi/Zhpyr/releases/latest) 下载对应平台安装包：
 
-创建合法的 GFM Markdown 表格后，点击表格即可显示工具栏。工具栏支持调整总行列数、设置当前列左/中/右对齐以及删除整张表格。单元格长文本始终换行，不会产生横向滚动条。
+| 平台    | 安装包                | 架构                     |
+| ------- | --------------------- | ------------------------ |
+| macOS   | `.dmg`                | Apple Silicon（aarch64） |
+| macOS   | `.dmg`                | Intel（x86_64）          |
+| Windows | `-setup.exe` / `.msi` | x86_64                   |
 
-### 代码块
+v1.0.0 安装包由 GitHub Actions 从本仓库的 `v1.0.0` 标签构建，当前没有商业代码签名证书：
 
-输入三个反引号后可继续直接输入 `java` 等语言，按 Enter 时 Zphyr 创建一行空正文并切换为代码块。渲染后顶部左侧仍可编辑语言，右侧按钮复制围栏内代码；未知语言也可保留。语法颜色由当前 Zphyr 主题定义，Mermaid 围栏继续使用图表预览。
-
-### 图片
-
-通过“编辑 → 插入图片”、`Shift+Cmd/Ctrl+I`、拖放或剪贴板导入图片。保存过的文档会将资源写入相邻 `assets/` 目录；右键图片可缩放、重命名、移动、显示位置或复制到资产目录。
-剪贴板图片使用随机 UUID 文件名，避免多次粘贴覆盖已有资源。
-
-### 文件树与窗口
-
-侧边栏支持原位新建、重命名以及拖动文件和文件夹。将 Markdown 文件拖入窗口会在标签中打开；若只有一个干净的空白 `未命名.md`，该标签会被替换。标签右键可关闭右侧或全部标签，批量处理未保存内容时只询问一次。把标签拖出窗口会将同一 Rope 文档会话移交到新的完整编辑窗口，未保存内容无需先落盘。
-
-### 大纲与脚注
-
-左侧大纲由 Atomic 增量文档索引生成，可跳转到任意标题。脚注引用与定义支持双向跳转，索引状态跟随各自标签页的不可变编辑器状态。
-
-## 快捷键
-
-| 功能 | macOS | Windows |
-| --- | --- | --- |
-| 新建文档 | `Cmd+N` | `Ctrl+N` |
-| 打开文档 | `Cmd+O` | `Ctrl+O` |
-| 保存 | `Cmd+S` | `Ctrl+S` |
-| 另存为 | `Cmd+Shift+S` | `Ctrl+Shift+S` |
-| 插入图片 | `Cmd+Shift+I` | `Ctrl+Shift+I` |
-| 关闭标签 | `Cmd+W` | `Ctrl+W` |
-| 撤销 | `Cmd+Z` | `Ctrl+Z` |
-| 重做 | `Cmd+Shift+Z` | `Ctrl+Shift+Z` |
-| 设置 | `Cmd+,` | `Ctrl+,` |
-
-系统剪切、复制、粘贴和全选使用平台标准快捷键。
+- macOS 首次启动时，可能需要右键 Zphyr 选择“打开”，或在“系统设置 → 隐私与安全性”中允许启动。
+- Windows 可能显示 Microsoft Defender SmartScreen 提示，请确认安装包来自本仓库的正式 Release。
+- Windows 运行依赖 Microsoft Edge WebView2；受支持的现代 Windows 通常已预装。
 
 ## 架构
 
