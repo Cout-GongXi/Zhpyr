@@ -32,8 +32,8 @@ const semanticEditorThemeSpec = {
     lineHeight: "var(--editor-line-height)",
   },
   ".cm-content": {
-    width: "calc(100% - 48px)",
-    maxWidth: "760px",
+    width: "min(calc(100% - clamp(24px, 8vw, 160px)), clamp(62ch, calc(52ch + 18vw), 92ch))",
+    maxWidth: "none",
     minHeight: "100%",
     margin: "0 auto",
     padding: "48px 0 0",

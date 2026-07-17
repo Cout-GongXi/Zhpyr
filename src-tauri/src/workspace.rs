@@ -252,6 +252,34 @@ impl WorkspaceService {
         Ok(node_payload(&target, parent, is_directory))
     }
 
+    pub fn move_entry(
+        &self,
+        window_label: &str,
+        path: impl AsRef<Path>,
+        target_directory: impl AsRef<Path>,
+    ) -> Result<WorkspaceNode, WorkspaceError> {
+        let root = self.root_path(window_label)?;
+        let (candidate, canonical) = self.resolve_existing(&root, path.as_ref())?;
+        if canonical == root {
+            return Err(WorkspaceError::RootMutation);
+        }
+        let (_, target_directory) = self.resolve_existing(&root, target_directory.as_ref())?;
+        if !target_directory.is_dir() {
+            return Err(WorkspaceError::RootNotDirectory);
+        }
+        if target_directory == canonical || target_directory.starts_with(&canonical) {
+            return Err(WorkspaceError::OutsideRoot);
+        }
+        let name = candidate.file_name().ok_or(WorkspaceError::InvalidName)?;
+        let target = target_directory.join(name);
+        if target.exists() {
+            return Err(WorkspaceError::AlreadyExists);
+        }
+        let is_directory = canonical.is_dir();
+        fs::rename(&candidate, &target)?;
+        Ok(node_payload(&target, &target_directory, is_directory))
+    }
+
     pub fn delete(&self, window_label: &str, path: impl AsRef<Path>) -> Result<(), WorkspaceError> {
         let root = self.root_path(window_label)?;
         let (candidate, canonical) = self.resolve_existing(&root, path.as_ref())?;
@@ -723,6 +751,40 @@ mod tests {
         assert!(Path::new(&renamed.path).exists());
         service.delete("test", &folder.path).unwrap();
         assert!(!Path::new(&folder.path).exists());
+    }
+
+    #[test]
+    fn moves_entries_and_rejects_collisions_or_directory_cycles() {
+        let directory = tempfile::tempdir().unwrap();
+        let service = WorkspaceService::default();
+        service.set_root_for_test(directory.path());
+        let source = service
+            .create_directory("test", directory.path(), "source")
+            .unwrap();
+        let nested = service
+            .create_directory("test", &source.path, "nested")
+            .unwrap();
+        let target = service
+            .create_directory("test", directory.path(), "destination")
+            .unwrap();
+        let file = service
+            .create_file("test", &source.path, "note.md")
+            .unwrap();
+        let moved = service
+            .move_entry("test", &file.path, &target.path)
+            .unwrap();
+        assert_eq!(moved.parent_path, target.path);
+        assert!(matches!(
+            service.move_entry("test", &source.path, &nested.path),
+            Err(WorkspaceError::OutsideRoot)
+        ));
+        service
+            .create_file("test", &source.path, "note.md")
+            .unwrap();
+        assert!(matches!(
+            service.move_entry("test", source.path.to_string() + "/note.md", &target.path),
+            Err(WorkspaceError::AlreadyExists)
+        ));
     }
 
     #[test]

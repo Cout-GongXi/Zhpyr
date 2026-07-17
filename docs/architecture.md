@@ -123,7 +123,7 @@ WYSIWYG 模式把非活动的 `[^label]` 和 `[^label]:` 替换为 Atomic Widget
 
 图片输入属于 Atomic 内核能力。`imageAssetEditing` 接管 WebView 图片粘贴与 DOM 拖放，文件选择和 Tauri 原生文件拖放通过 `AtomicPlatformServices`/`insertImagePaths` 进入同一条路径。Atomic 在资产写入成功后才提交 Markdown transaction；多图导入任一项失败时，按逆序撤销已写入文件，不产生半完成 Markdown。插入、重命名、移动和“复制到 assets”会记录 Markdown 范围与 Rust operation id，CodeMirror history 执行 undo/redo 时，Atomic 同步调用文件级 undo/redo。源码模式和所见即所得模式共享这一历史插件，不因模式切换丢失事务关联。
 
-Vue 不解析图片语法，也不直接修改正文。它只实现文件选择、输入对话框和 Tauri 调用，并把原生拖放的物理坐标换算为 Atomic 文档位置。图片右键菜单、Markdown/HTML 图片序列化、缩放和源码替换都位于 `packages/atomic-editor`。Rust 将导入写入文档同级 `assets/`，负责唯一命名、临时文件原子落盘、目录同步和外部冲突检测。导入仅接受 PNG/JPEG/GIF/WebP/AVIF/BMP：同时检查扩展名、真实文件签名和可解析尺寸，单文件不超过 32MiB、单边不超过 32,768 像素、总像素不超过 1 亿；文件操作历史限制为 128 项。远程图片继续限制为 HTTP(S)、3 次重定向、连接/总超时及相同大小与格式校验。
+Vue 不解析图片语法，也不直接修改正文。它只实现文件选择、输入对话框和 Tauri 调用，并把原生拖放的物理坐标换算为 Atomic 文档位置。图片右键菜单、Markdown/HTML 图片序列化、缩放和源码替换都位于 `packages/atomic-editor`。Rust 将导入写入文档同级 `assets/`，负责唯一命名、临时文件原子落盘、目录同步和外部冲突检测。系统剪贴板未向 DOM 暴露 File 时，平台 Facet 使用 Tauri clipboard image API 读取 RGBA、编码为 PNG，并以 UUID 文件名进入相同资产事务。导入仅接受 PNG/JPEG/GIF/WebP/AVIF/BMP：同时检查扩展名、真实文件签名和可解析尺寸，单文件不超过 32MiB、单边不超过 32,768 像素、总像素不超过 1 亿；文件操作历史限制为 128 项。远程图片继续限制为 HTTP(S)、3 次重定向、连接/总超时及相同大小与格式校验。
 
 ## 数学、Mermaid 与安全 HTML
 
@@ -157,6 +157,11 @@ DocumentSync 和文档位置锚点，切换时使用 `setState`。document-conte
 88–172px，数量增加时等宽收缩，超出最小宽度后交回 Tabs 的滚动导航。标题文本自身
 `min-width: 0` 并使用 ellipsis，关闭按钮不参与压缩。macOS 侧栏折叠后单独预留原生
 traffic-light 区域；Windows 不增加该偏移。
+
+标题栏、标签、翻页控制和快捷按钮统一为 28px。标签拖出窗口时，源窗口先 flush 当前
+revision，在 Rust 侧登记只包含文档身份和标签元数据的一次性 handoff；目标窗口复用同一
+DocumentManager Rope 流创建新的 EditorState，确认完成后源窗口才分离旧 session。该流程
+不会在 Pinia 或 Vue 中保存第二份 Markdown 正文。
 
 自动保存通过单一 Promise 队列串行执行。已有路径且无外部冲突时，先 flush revision 再由
 Rust Rope 原子保存；保存期间若文档继续变化，只把已确认版本视为较早版本并保留 dirty。
@@ -211,3 +216,6 @@ Rust 按 revision 分组并从后向前应用 edits。失败批次保留到显�
 Tauri、Vue 3、CodeMirror 6 和 Rust Rope 保持不变，支持 macOS 与 Windows。
 Workspace、文件 watcher、原子保存、路径 canonicalization 和系统菜单仍由 Rust/Tauri
 提供。Zphyr 不引入 ProseMirror、Milkdown 或第二份文档模型。
+桌面 bundle 声明 `.md`/`.markdown` 文件关联；single-instance 回调只接受这些扩展名，
+并把后续系统打开请求发送给当前聚焦窗口。工作区移动在 Rust 内验证根目录、目标冲突和
+目录循环，成功后沿用 rename 事件更新标签路径。

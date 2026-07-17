@@ -38,6 +38,16 @@
       "icons/icon.ico"
     ],
     "category": "Productivity",
+    "fileAssociations": [
+      {
+        "ext": ["md", "markdown"],
+        "name": "Markdown Document",
+        "description": "Markdown document",
+        "role": "Editor",
+        "mimeType": "text/markdown",
+        "rank": "Alternate"
+      }
+    ],
     "shortDescription": "High-performance Markdown editor",
     "macOS": {
       "signingIdentity": "-",

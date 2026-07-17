@@ -6,9 +6,123 @@ mod workspace;
 use asset::{AssetMutation, AssetService};
 use document::{DocumentChunk, DocumentManager, DocumentSnapshot, OpenDocument, TextEdit};
 use session::SessionStore;
+use std::{collections::HashMap, sync::Mutex};
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{Emitter, Manager};
 use workspace::{WorkspaceNode, WorkspaceRoot, WorkspaceService};
+
+#[derive(Default)]
+struct ExternalOpenState(Mutex<Vec<String>>);
+
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DocumentHandoff {
+    token: String,
+    source_window: String,
+    document_id: String,
+    title: String,
+    path: Option<String>,
+    encoding: String,
+    dirty: bool,
+    selection_anchor: usize,
+    selection_head: usize,
+    document_anchor: usize,
+    editor_mode: String,
+    revision: u64,
+    chars: usize,
+    lines: usize,
+}
+
+#[derive(Default)]
+struct DocumentHandoffState(Mutex<HashMap<String, DocumentHandoff>>);
+
+#[tauri::command]
+fn register_document_handoff(
+    mut handoff: DocumentHandoff,
+    documents: tauri::State<'_, DocumentManager>,
+    state: tauri::State<'_, DocumentHandoffState>,
+) -> Result<(), String> {
+    let snapshot = documents
+        .snapshot(&handoff.document_id)
+        .map_err(|error| error.to_string())?;
+    handoff.revision = snapshot.revision;
+    handoff.chars = snapshot.chars;
+    handoff.lines = snapshot.lines;
+    state
+        .0
+        .lock()
+        .map_err(|_| "handoff lock was poisoned".to_owned())?
+        .insert(handoff.token.clone(), handoff);
+    Ok(())
+}
+
+#[tauri::command]
+fn claim_document_handoff(
+    token: String,
+    state: tauri::State<'_, DocumentHandoffState>,
+) -> Result<DocumentHandoff, String> {
+    state
+        .0
+        .lock()
+        .map_err(|_| "handoff lock was poisoned".to_owned())?
+        .remove(&token)
+        .ok_or_else(|| "document handoff was not found".to_owned())
+}
+
+#[tauri::command]
+fn cancel_document_handoff(token: String, state: tauri::State<'_, DocumentHandoffState>) {
+    if let Ok(mut handoffs) = state.0.lock() {
+        handoffs.remove(&token);
+    }
+}
+
+fn markdown_arguments<I, S>(arguments: I) -> Vec<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    arguments
+        .into_iter()
+        .filter_map(|argument| {
+            let path = std::path::PathBuf::from(argument.as_ref());
+            let markdown = path
+                .extension()
+                .and_then(std::ffi::OsStr::to_str)
+                .is_some_and(|extension| {
+                    matches!(extension.to_ascii_lowercase().as_str(), "md" | "markdown")
+                });
+            markdown.then(|| path.to_string_lossy().into_owned())
+        })
+        .collect()
+}
+
+fn dispatch_external_paths(app: &tauri::AppHandle, paths: Vec<String>) {
+    if paths.is_empty() {
+        return;
+    }
+    if let Ok(mut pending) = app.state::<ExternalOpenState>().0.lock() {
+        pending.extend(paths.clone());
+    }
+    let target = app
+        .webview_windows()
+        .into_values()
+        .find(|window| window.is_focused().unwrap_or(false))
+        .or_else(|| app.get_webview_window("main"));
+    if let Some(window) = target {
+        let _ = window.emit("external-open-request", paths);
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
+fn take_external_open_paths(state: tauri::State<'_, ExternalOpenState>) -> Vec<String> {
+    state
+        .0
+        .lock()
+        .map(|mut paths| std::mem::take(&mut *paths))
+        .unwrap_or_default()
+}
 
 #[tauri::command]
 fn import_image_file(
@@ -185,6 +299,18 @@ fn rename_workspace_entry(
 ) -> Result<WorkspaceNode, String> {
     workspace
         .rename(window.label(), path, &new_name)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn move_workspace_entry(
+    path: String,
+    target_directory: String,
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, WorkspaceService>,
+) -> Result<WorkspaceNode, String> {
+    workspace
+        .move_entry(window.label(), path, target_directory)
         .map_err(|error| error.to_string())
 }
 
@@ -464,14 +590,23 @@ fn save_document_atomic(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            dispatch_external_paths(app, markdown_arguments(args));
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(AssetService::default())
         .manage(DocumentManager::default())
         .manage(SessionStore)
         .manage(WorkspaceService::default())
+        .manage(ExternalOpenState::default())
+        .manage(DocumentHandoffState::default())
         .setup(|app| {
+            let initial_paths = markdown_arguments(std::env::args_os().skip(1));
+            if let Ok(mut pending) = app.state::<ExternalOpenState>().0.lock() {
+                pending.extend(initial_paths);
+            }
             let new_file = MenuItemBuilder::with_id("file.new", "新建")
                 .accelerator("CmdOrCtrl+N")
                 .build(app)?;
@@ -555,6 +690,7 @@ pub fn run() {
             create_workspace_file,
             create_workspace_directory,
             rename_workspace_entry,
+            move_workspace_entry,
             delete_workspace_entry,
             reveal_workspace_entry,
             duplicate_workspace_file,
@@ -577,7 +713,33 @@ pub fn run() {
             get_document_snapshot,
             relocate_document_path,
             save_document_atomic,
+            take_external_open_paths,
+            register_document_handoff,
+            claim_document_handoff,
+            cancel_document_handoff,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running zphyr");
+    app.run(|handle, event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = event {
+            let paths = urls
+                .into_iter()
+                .filter_map(|url| url.to_file_path().ok())
+                .flat_map(|path| markdown_arguments([path]))
+                .collect();
+            dispatch_external_paths(handle, paths);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::markdown_arguments;
+
+    #[test]
+    fn accepts_only_markdown_external_open_arguments() {
+        let paths = markdown_arguments(["/tmp/note.md", "/tmp/README.MARKDOWN", "/tmp/image.png"]);
+        assert_eq!(paths, ["/tmp/note.md", "/tmp/README.MARKDOWN"]);
+    }
 }

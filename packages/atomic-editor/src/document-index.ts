@@ -1,5 +1,6 @@
 import { EditorSelection, StateField, type ChangeDesc, type EditorState, type Text } from "@codemirror/state";
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { parser as markdownParser } from "@lezer/markdown";
 
 export interface AtomicOutlineItem {
   id: string;
@@ -47,6 +48,17 @@ const SETEXT_HEADING = /^[ ]{0,3}(=+|-+)[\t ]*$/;
 const FOOTNOTE_DEFINITION = /^[\t ]{0,3}\[\^([^\]\n]+)\]:/;
 const FOOTNOTE_REFERENCE = /\[\^([^\]\n]+)\]/g;
 const FENCE_MARKER = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/;
+
+function isSetextHeading(source: string): boolean {
+  const tree = markdownParser.parse(source);
+  let found = false;
+  tree.iterate({
+    enter(node) {
+      if (node.name === "SetextHeading1" || node.name === "SetextHeading2") found = true;
+    },
+  });
+  return found;
+}
 
 export const atomicDocumentIndexField = StateField.define<InternalDocumentIndex>({
   create(state) {
@@ -210,7 +222,7 @@ function scanDocumentRange(
     } else if (number < doc.lines) {
       const underline = doc.line(number + 1);
       const setext = SETEXT_HEADING.exec(underline.text);
-      if (setext && line.text.trim()) {
+      if (setext && line.text.trim() && isSetextHeading(`${line.text}\n${underline.text}`)) {
         const level = setext[1][0] === "=" ? 1 : 2;
         outline.push({
           id: headingId(line.from, level),

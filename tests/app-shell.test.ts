@@ -26,7 +26,8 @@ describe("phase three application shell", () => {
     const app = readSource("src/App.vue");
 
     expect(app).toContain("<NButton");
-    expect(app).toContain("quaternary circle");
+    expect(app).toContain('class="titlebar-action"');
+    expect(app).not.toContain("quaternary circle");
     expect(app).toContain("<NTooltip");
     expect(app).toContain("appCommands.execute('view.toggleTheme')");
     expect(app).toContain(":aria-label=");
@@ -54,7 +55,7 @@ describe("phase three application shell", () => {
     expect(pane.indexOf('class="statusbar"')).toBeGreaterThan(
       pane.indexOf('class="editor-surface"'),
     );
-    expect(editorPaneRule).toContain("grid-template-rows: 42px minmax(0, 1fr)");
+    expect(editorPaneRule).toContain("grid-template-rows: 28px minmax(0, 1fr)");
     expect(pane).toContain("ui.activeCharacterCount.toLocaleString()");
     expect(pane).not.toContain("<span>Markdown</span>");
     expect(pane).not.toContain("ui.activeEncoding");
@@ -91,6 +92,9 @@ describe("phase three application shell", () => {
     expect(tabs).not.toContain("document-tabbar__new");
     expect(css).toContain(".document-tabbar .n-tabs");
     expect(app).toContain("'is-macos': isMacDesktop");
+    expect(css).toContain("height: 28px");
+    expect(css).toContain("border-radius: 6px");
+    expect(css).toContain(".titlebar__actions .titlebar-action.n-button:hover");
     expect(css).toContain(".app-shell.is-macos:not(.is-sidebar-visible) .titlebar");
     const tabWrapperRule = css.match(/\.document-tabbar \.n-tabs-tab-wrapper\s*\{([^}]*)\}/s)?.[1] ?? "";
     const tabLabelRule = css.match(/\.document-tabbar \.n-tabs-tab__label\s*\{([^}]*)\}/s)?.[1] ?? "";

@@ -12,6 +12,11 @@ export interface AtomicAssetMutation {
   markdownPath: string;
 }
 
+export interface AtomicClipboardImage {
+  bytes: Uint8Array;
+  fileName: string;
+}
+
 export interface AtomicPlatformServices {
   resolveImage(source: string, context: AtomicDocumentContext): string;
   loadImage?(source: string, context: AtomicDocumentContext): Promise<{
@@ -21,6 +26,7 @@ export interface AtomicPlatformServices {
   }>;
   readImageMetadata?(source: string, context: AtomicDocumentContext): Promise<{ width: number; height: number } | null>;
   chooseImagePaths?(): Promise<readonly string[]>;
+  readClipboardImage?(): Promise<AtomicClipboardImage | null>;
   importImagePath?(path: string, context: AtomicDocumentContext): Promise<AtomicAssetMutation>;
   importImageBytes?(
     bytes: Uint8Array,

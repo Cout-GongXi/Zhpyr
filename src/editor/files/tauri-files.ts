@@ -47,6 +47,18 @@ export async function chooseAndOpenMarkdownFile(defaultPath?: string): Promise<
   return openMarkdownPath(path);
 }
 
+export async function chooseMarkdownPaths(defaultPath?: string): Promise<string[]> {
+  if (!isDesktopRuntime()) return [];
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const selected = await open({
+    multiple: true,
+    directory: false,
+    defaultPath,
+    filters: [{ name: "Markdown", extensions: ["md", "markdown", "mdown", "txt"] }],
+  });
+  return typeof selected === "string" ? [selected] : selected ?? [];
+}
+
 export async function chooseMarkdownDirectory(): Promise<string | undefined> {
   if (!isDesktopRuntime()) return undefined;
   const { open } = await import("@tauri-apps/plugin-dialog");
@@ -142,6 +154,20 @@ export async function listenForExternalDocumentChanges(
   return listen<ExternalDocumentChange>("document-external-change", (event) => {
     callback(event.payload);
   });
+}
+
+export async function listenForExternalOpenRequests(
+  callback: (paths: string[]) => void,
+): Promise<Unlisten> {
+  if (!isDesktopRuntime()) return () => undefined;
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<string[]>("external-open-request", (event) => callback(event.payload));
+}
+
+export async function takeExternalOpenPaths(): Promise<string[]> {
+  if (!isDesktopRuntime()) return [];
+  const invoke = await resolveRequiredInvoke();
+  return invoke<string[]>("take_external_open_paths");
 }
 
 export function fileNameFromPath(path: string): string {

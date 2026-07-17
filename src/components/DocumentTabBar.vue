@@ -13,6 +13,7 @@ const emit = defineEmits<{
   select: [tabId: string];
   close: [tabId: string];
   tabMenuAction: [action: WorkspaceMenuAction | "close", tab: DocumentTab];
+  detach: [tab: DocumentTab, screenX: number, screenY: number];
 }>();
 
 const menuVisible = ref(false);
@@ -24,7 +25,7 @@ const tabWidth = ref(172);
 let tabbarResizeObserver: ResizeObserver | null = null;
 const TAB_MIN_WIDTH = 88;
 const TAB_MAX_WIDTH = 172;
-const TAB_GAP = 4;
+const TAB_GAP = 0;
 const menuOptions: DropdownOption[] = [
   { label: "关闭", key: "close" },
   { type: "divider", key: "d0" },
@@ -52,6 +53,12 @@ function selectMenu(key: string | number): void {
   const tab = menuTab.value;
   menuVisible.value = false;
   if (tab) emit("tabMenuAction", key as WorkspaceMenuAction | "close", tab);
+}
+
+function finishTabDrag(event: DragEvent, tab: DocumentTab): void {
+  const outside = event.clientX <= 0 || event.clientY <= 0 ||
+    event.clientX >= window.innerWidth || event.clientY >= window.innerHeight;
+  if (outside) emit("detach", tab, event.screenX, event.screenY);
 }
 
 function measureTabWidth(): void {
@@ -106,6 +113,8 @@ onBeforeUnmount(() => tabbarResizeObserver?.disconnect());
             class="document-tab"
             :class="{ 'is-active': tab.id === props.activeTabId, 'has-conflict': tab.externalConflict }"
             :title="tab.path ?? tab.title"
+            draggable="true"
+            @dragend="finishTabDrag($event, tab)"
             @auxclick.middle.prevent="emit('close', tab.id)"
             @contextmenu="showMenu($event, tab)"
           >

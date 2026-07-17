@@ -170,7 +170,7 @@ textarea {
   left: var(--sidebar-width, 240px);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  height: 42px;
+  height: 28px;
   align-items: center;
   padding: 0 12px 0 0;
   border-bottom: 1px solid var(--border-subtle);
@@ -254,21 +254,29 @@ textarea {
 
 .titlebar__actions {
   display: flex;
-  gap: 4px;
+  gap: 2px;
   justify-self: end;
   padding-left: 8px;
 }
 
-.titlebar__actions .n-button {
+.titlebar__actions .titlebar-action.n-button {
   width: 28px;
   height: 28px;
+  border-radius: 6px;
+}
+
+.titlebar__actions .titlebar-action.n-button:hover,
+.titlebar__actions .titlebar-action.n-button:active,
+.titlebar__actions .titlebar-action.n-button[aria-pressed="true"] {
+  background: var(--surface-hover);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
 }
 
 .editor-pane {
   position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-width, 240px) minmax(0, 1fr);
-  grid-template-rows: 42px minmax(0, 1fr);
+  grid-template-rows: 28px minmax(0, 1fr);
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -314,6 +322,17 @@ textarea {
   min-width: 0;
   overflow: auto;
   padding: 18px 24px 28px;
+}
+
+.settings-form {
+  width: min(100%, 560px);
+  text-align: left;
+}
+
+.settings-form .n-form-item-label,
+.settings-form .n-form-item-blank {
+  justify-content: flex-start;
+  text-align: left;
 }
 
 .settings-content h2 {
@@ -376,7 +395,7 @@ textarea {
   grid-row: 1 / -1;
   min-width: 0;
   overflow: auto;
-  padding: 34px 8px 24px;
+  padding: 28px 8px 24px;
   border-right: 1px solid var(--border-subtle);
   background: var(--surface-bg);
 }
@@ -474,7 +493,11 @@ textarea {
 
 .document-tree {
   min-width: 0;
+  user-select: none;
 }
+
+.workspace-inline-input { margin: 0 6px 6px; width: calc(100% - 12px); }
+.workspace-tree__rename { width: 100%; }
 
 
 /* Naive UI shell integration. Layout remains product-owned while controls,
@@ -482,14 +505,14 @@ textarea {
 .document-tabbar__tabs.n-tabs {
   display: block;
   width: 100%;
-  height: 42px;
+  height: 28px;
   overflow: hidden;
 }
 
 .document-tabbar .n-tabs-nav,
 .document-tabbar .n-tabs-nav-scroll-wrapper,
 .document-tabbar .n-tabs-nav-scroll-content {
-  height: 42px;
+  height: 28px;
 }
 
 .document-tabbar .n-tabs-nav-scroll-content {
@@ -503,14 +526,25 @@ textarea {
   flex: 0 0 var(--document-tab-width, 172px);
 }
 
+.document-tabbar .n-tabs-tab-wrapper + .n-tabs-tab-wrapper {
+  margin-left: 0 !important;
+}
+
 .document-tabbar .n-tabs-tab {
   width: 100%;
   min-width: 0;
-  height: 41px;
+  height: 28px;
   border-top: 0 !important;
   border-bottom: 0 !important;
   border-radius: 0 !important;
   background: transparent !important;
+}
+
+.document-tabbar .n-tabs-nav-scroll__prev,
+.document-tabbar .n-tabs-nav-scroll__next {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
 }
 
 .document-tabbar .n-tabs-tab__label {

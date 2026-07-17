@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import {
   NButton,
   NDropdown,
+  NInput,
   NTabPane,
   NTabs,
   NTooltip,
@@ -21,6 +22,7 @@ import {
   duplicateWorkspaceFile,
   listenForWorkspaceTreeEvents,
   listWorkspaceDirectory,
+  moveWorkspaceEntry,
   openWorkspaceEntryDefault,
   openWorkspaceWindow,
   renameWorkspaceEntry,
@@ -31,7 +33,6 @@ import {
   type WorkspaceNode,
   type WorkspaceTreeEvent,
 } from "../workspace/tauri-workspace";
-import { requestAppInput } from "../ui/input-dialog";
 import { confirmUi } from "../ui/feedback";
 import type { WorkspaceMenuAction } from "../workspace/context-menu";
 import folderClosedIcon from "../assets/icons/folder-closed.png";
@@ -58,6 +59,11 @@ const pendingRefreshDirectories = new Set<string>();
 let unlistenWorkspace: UnlistenWorkspace | undefined;
 let refreshTimer = 0;
 let registeredWorkspaceRoot: string | null = null;
+const editingPath = ref<string | null>(null);
+const editingName = ref("");
+const creating = ref<{ parent: string; directory: boolean } | null>(null);
+const draggingNode = ref<WorkspaceNode | null>(null);
+let hoverExpandTimer = 0;
 
 const workspaceName = computed(() => {
   if (!ui.workspaceRoot) return "";
@@ -98,7 +104,12 @@ const menuY = ref(0);
 const menuNode = ref<WorkspaceNode | null>(null);
 const menuOptions = computed<DropdownOption[]>(() => {
   const node = menuNode.value;
-  if (!node) return [];
+  if (!node) return [
+    { label: "新建 Markdown 文档", key: "new-file" },
+    { label: "新建文件夹", key: "new-directory" },
+    { type: "divider", key: "d0" },
+    { label: "重新载入", key: "reload" },
+  ];
   const common: DropdownOption[] = [
     { label: "在新窗口中打开", key: "new-window" },
     { label: "新建文件", key: "new-file" },
@@ -158,28 +169,45 @@ function activateNode(node: WorkspaceNode): void {
 }
 
 async function createEntry(parent: string, directory: boolean): Promise<void> {
-  const name = await requestAppInput({
-    title: directory ? "新建文件夹" : "新建文件",
-    label: directory ? "文件夹名称" : "文件名称",
-    value: directory ? "新建文件夹" : "untitled.md",
-    confirmText: "创建",
-  });
-  if (!name) return;
-  if (directory) await createWorkspaceDirectory(parent, name);
-  else await createWorkspaceFile(parent, name);
-  await loadDirectory(parent, true);
+  creating.value = { parent, directory };
+  editingName.value = directory ? "新建文件夹" : "未命名.md";
+  await nextTick();
+  document.querySelector<HTMLInputElement>(".workspace-inline-input input")?.select();
 }
 
 async function renameNode(node: WorkspaceNode): Promise<void> {
-  const newName = await requestAppInput({ title: "重命名", label: "新名称", value: node.name });
-  if (!newName || newName === node.name) return;
-  const renamed = await renameWorkspaceEntry(node.path, newName);
+  editingPath.value = node.path;
+  editingName.value = node.name;
+  await nextTick();
+  document.querySelector<HTMLInputElement>(".workspace-tree__rename input")?.select();
+}
+
+async function commitInlineEdit(): Promise<void> {
+  const name = editingName.value.trim();
+  if (!name) return;
+  if (creating.value) {
+    const { parent, directory } = creating.value;
+    if (directory) await createWorkspaceDirectory(parent, name);
+    else await createWorkspaceFile(parent, name);
+    creating.value = null;
+    await loadDirectory(parent, true);
+    return;
+  }
+  const node = Object.values(treeChildren.value).flat().find((entry) => entry.path === editingPath.value);
+  if (!node || name === node.name) { editingPath.value = null; return; }
+  const renamed = await renameWorkspaceEntry(node.path, name);
   ui.selectedTreePath = renamed.path;
   if (node.isDirectory && ui.workspaceRoot) {
     ui.expandedDirectories = [];
     treeChildren.value = {};
     await loadDirectory(ui.workspaceRoot, true);
   } else await loadDirectory(node.parentPath, true);
+  editingPath.value = null;
+}
+
+function cancelInlineEdit(): void {
+  editingPath.value = null;
+  creating.value = null;
 }
 
 async function deleteNode(node: WorkspaceNode): Promise<void> {
@@ -207,11 +235,23 @@ async function runNodeAction(action: WorkspaceMenuAction, node: WorkspaceNode): 
   } catch (error) { console.error("Workspace operation failed", error); ui.statusText = "工作目录操作失败"; }
 }
 
+async function runRootAction(key: string | number): Promise<void> {
+  if (!ui.workspaceRoot) return;
+  if (key === "new-file") await createEntry(ui.workspaceRoot, false);
+  else if (key === "new-directory") await createEntry(ui.workspaceRoot, true);
+  else if (key === "reload") {
+    treeChildren.value = {};
+    await loadDirectory(ui.workspaceRoot, true);
+  }
+}
+
 function workspaceNodeProps({ option }: { option: TreeOption }): Record<string, unknown> {
   const node = (option as WorkspaceTreeOption).rawNode;
   return {
     onContextmenu: (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest("input, textarea")) return;
       event.preventDefault();
+      event.stopPropagation();
       ui.selectedTreePath = node.path;
       menuNode.value = node;
       menuX.value = event.clientX;
@@ -219,7 +259,72 @@ function workspaceNodeProps({ option }: { option: TreeOption }): Record<string, 
       menuVisible.value = true;
     },
     ondblclick: () => activateNode(node),
+    draggable: true,
+    ondragstart: (event: DragEvent) => {
+      draggingNode.value = node;
+      event.dataTransfer?.setData("application/x-zphyr-workspace-path", node.path);
+      if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+    },
+    ondragover: (event: DragEvent) => {
+      if (!draggingNode.value) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      if (node.isDirectory && !ui.expandedDirectories.includes(node.path) && !hoverExpandTimer) {
+        hoverExpandTimer = window.setTimeout(() => {
+          hoverExpandTimer = 0;
+          updateExpanded([...ui.expandedDirectories, node.path]);
+          void loadDirectory(node.path);
+        }, 600);
+      }
+    },
+    ondragleave: () => { if (hoverExpandTimer) window.clearTimeout(hoverExpandTimer); hoverExpandTimer = 0; },
+    ondrop: async (event: DragEvent) => {
+      event.preventDefault();
+      if (hoverExpandTimer) window.clearTimeout(hoverExpandTimer);
+      hoverExpandTimer = 0;
+      const source = draggingNode.value;
+      draggingNode.value = null;
+      if (!source) return;
+      const targetDirectory = node.isDirectory ? node.path : node.parentPath;
+      try {
+        const moved = await moveWorkspaceEntry(source.path, targetDirectory);
+        emit("workspaceEvent", {
+          kind: "rename", path: moved.path, parentPath: moved.parentPath,
+          oldPath: source.path, oldParentPath: source.parentPath, isDirectory: source.isDirectory,
+        });
+        await Promise.all([loadDirectory(source.parentPath, true), loadDirectory(targetDirectory, true)]);
+      } catch (error) {
+        console.error("Failed to move workspace entry", error);
+        ui.statusText = "移动失败：目标可能已存在同名项目";
+      }
+    },
   };
+}
+
+function showWorkspaceBackgroundMenu(event: MouseEvent): void {
+  if (event.target instanceof Element && event.target.closest("input, textarea, .n-tree-node")) return;
+  event.preventDefault();
+  menuNode.value = null;
+  menuX.value = event.clientX;
+  menuY.value = event.clientY;
+  menuVisible.value = true;
+}
+
+function renderWorkspaceLabel({ option }: { option: TreeOption }) {
+  const node = (option as WorkspaceTreeOption).rawNode;
+  if (editingPath.value !== node.path) return node.name;
+  return h(NInput, {
+    class: "workspace-tree__rename",
+    size: "tiny",
+    value: editingName.value,
+    "onUpdate:value": (value: string) => { editingName.value = value; },
+    onBlur: () => void commitInlineEdit().catch((error) => { console.error(error); ui.statusText = "重命名失败"; }),
+    onKeydown: (event: KeyboardEvent) => {
+      event.stopPropagation();
+      if (event.key === "Enter") void commitInlineEdit();
+      else if (event.key === "Escape") cancelInlineEdit();
+    },
+  });
 }
 
 function renderWorkspacePrefix({ option }: { option: TreeOption }) {
@@ -276,7 +381,7 @@ watch(() => ui.workspaceRoot, async (root, previousRoot) => {
   } catch (error) { console.error("Failed to restore workspace", error); ui.statusText = "工作目录恢复失败"; }
 });
 
-onBeforeUnmount(() => { unlistenWorkspace?.(); if (refreshTimer) window.clearTimeout(refreshTimer); });
+onBeforeUnmount(() => { unlistenWorkspace?.(); if (refreshTimer) window.clearTimeout(refreshTimer); if (hoverExpandTimer) window.clearTimeout(hoverExpandTimer); });
 </script>
 
 <template>
@@ -284,11 +389,21 @@ onBeforeUnmount(() => { unlistenWorkspace?.(); if (refreshTimer) window.clearTim
     <div class="sidebar-brand">Zphyr</div>
     <NTabs v-model:value="activeView" class="sidebar-tabs" type="segment" size="small" animated>
       <NTabPane name="files" tab="文件">
-        <section class="workspace-panel">
+        <section class="workspace-panel" @contextmenu="showWorkspaceBackgroundMenu">
           <div class="workspace-toolbar">
             <NTooltip><template #trigger><NButton size="small" @click="selectWorkspace">选择目录</NButton></template>选择工作目录</NTooltip>
           </div>
           <div v-if="ui.workspaceRoot" class="workspace-root" :title="ui.workspaceRoot">{{ workspaceName }}</div>
+          <NInput
+            v-if="creating"
+            v-model:value="editingName"
+            class="workspace-inline-input"
+            size="small"
+            @click.stop
+            @blur="commitInlineEdit"
+            @keydown.enter.stop="commitInlineEdit"
+            @keydown.esc.stop="cancelInlineEdit"
+          />
           <div v-if="!ui.workspaceRoot" class="sidebar-empty">尚未选择工作目录</div>
           <NTree
             v-else
@@ -300,6 +415,7 @@ onBeforeUnmount(() => { unlistenWorkspace?.(); if (refreshTimer) window.clearTim
             :on-load="loadWorkspaceTreeOption"
             :node-props="workspaceNodeProps"
             :render-prefix="renderWorkspacePrefix"
+            :render-label="renderWorkspaceLabel"
             @update:expanded-keys="updateExpanded"
             @update:selected-keys="handleWorkspaceSelection"
           />
@@ -322,7 +438,7 @@ onBeforeUnmount(() => { unlistenWorkspace?.(); if (refreshTimer) window.clearTim
     <NDropdown
       trigger="manual" placement="bottom-start"
       :x="menuX" :y="menuY" :show="menuVisible" :options="menuOptions"
-      @select="(key) => { const node = menuNode; menuVisible = false; if (node) runNodeAction(key as WorkspaceMenuAction, node) }"
+      @select="(key) => { const node = menuNode; menuVisible = false; if (node) runNodeAction(key as WorkspaceMenuAction, node); else runRootAction(key) }"
       @clickoutside="menuVisible = false"
     />
   </aside>

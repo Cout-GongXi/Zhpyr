@@ -154,6 +154,21 @@ export class DocumentSessionManager {
     return "closed";
   }
 
+  detach(tabId: string): boolean {
+    const session = this.sessions.get(tabId);
+    if (!session) return false;
+    const index = this.order.indexOf(tabId);
+    this.sessions.delete(tabId);
+    this.order = this.order.filter((id) => id !== tabId);
+    if (this.activeId === tabId) {
+      this.activeId = null;
+      const replacement = this.order[Math.min(index, this.order.length - 1)] ?? null;
+      if (replacement) this.switchTo(replacement);
+    }
+    this.emitTabs();
+    return true;
+  }
+
   markSaved(tabId: string, path?: string, encoding = "UTF-8"): void {
     const session = this.require(tabId);
     session.tab.dirty = false;

@@ -69,6 +69,14 @@ export async function renameWorkspaceEntry(
   return invoke<WorkspaceNode>("rename_workspace_entry", { path, newName });
 }
 
+export async function moveWorkspaceEntry(
+  path: string,
+  targetDirectory: string,
+): Promise<WorkspaceNode> {
+  const invoke = await requiredInvoke();
+  return invoke<WorkspaceNode>("move_workspace_entry", { path, targetDirectory });
+}
+
 export async function deleteWorkspaceEntry(path: string): Promise<void> {
   const invoke = await requiredInvoke();
   await invoke("delete_workspace_entry", { path });

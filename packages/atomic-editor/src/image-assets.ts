@@ -182,9 +182,25 @@ function imageFiles(event: ClipboardEvent | DragEvent): File[] {
 const imageInputHandlers = EditorView.domEventHandlers({
   paste(event, view) {
     const files = imageFiles(event);
-    if (!files.length) return false;
+    if (!files.length) {
+      const platform = view.state.facet(atomicPlatformServicesFacet);
+      const advertisesImage = Array.from(event.clipboardData?.types ?? [])
+        .some((type) => type.startsWith("image/"));
+      if (!advertisesImage || !platform.readClipboardImage) return false;
+      event.preventDefault();
+      void platform.readClipboardImage().then((image) => image
+        ? insertImageFiles(view, [new File([image.bytes], image.fileName, { type: "image/png" })])
+        : false
+      ).catch((error) => report(platform, errorMessage(error)));
+      return true;
+    }
     event.preventDefault();
-    void insertImageFiles(view, files).catch((error) =>
+    const randomized = files.map((file) => new File(
+      [file],
+      `${crypto.randomUUID()}.${file.name.split(".").pop()?.toLowerCase() || "png"}`,
+      { type: file.type },
+    ));
+    void insertImageFiles(view, randomized).catch((error) =>
       report(view.state.facet(atomicPlatformServicesFacet), errorMessage(error))
     );
     return true;

@@ -87,7 +87,10 @@ describe("phase four sidebar shell", () => {
     expect(sidebar).toContain("显示文件属性");
     expect(sidebar).not.toContain("<select");
     expect(sidebar).not.toContain("window.prompt");
-    expect(css).toContain("grid-template-rows: 42px minmax(0, 1fr)");
+    expect(css).toContain("grid-template-rows: 28px minmax(0, 1fr)");
+    expect(sidebar).toContain("moveWorkspaceEntry");
+    expect(sidebar).toContain("workspace-tree__rename");
+    expect(sidebar).toContain("新建 Markdown 文档");
     expect(css).toContain("grid-row: 1 / -1");
     expect(css).toContain("left: var(--sidebar-width, 240px)");
   });

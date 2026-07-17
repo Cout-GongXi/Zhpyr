@@ -4,6 +4,21 @@ All notable changes to Zphyr are documented here. The project follows Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Markdown file associations, single-instance external-open routing, native Markdown drops, and lossless editable tab detachment.
+- Inline workspace creation/rename, guarded drag moves, and localized application context menus.
+
+### Changed
+
+- Clipboard images now use UUID asset names and a Tauri clipboard fallback; source/WYSIWYG font and zoom settings share the same variables.
+- The titlebar and controls are 28px, action buttons use rounded-square hover surfaces, and the reading column and heading hierarchy are responsive.
+
+### Fixed
+
+- Setext outline candidates are validated by the Markdown grammar, preventing list/thematic-break content from appearing as headings.
+- Untitled autosave now asks for a real path first and clearly distinguishes a recovery draft after cancellation.
+
 ## [1.0.0] - 2026-07-16
 
 Zphyr 的首个正式版本。该版本完成 Atomic Editor 干净迁移、Naive UI 桌面外壳、跨平台文件与会话能力、六套主题、表格/代码/图片/数学公式/Mermaid/HTML 所见即所得体验，以及 10–20MiB Markdown 的大文档性能路径。

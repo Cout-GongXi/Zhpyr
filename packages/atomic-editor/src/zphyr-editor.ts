@@ -43,11 +43,11 @@ export interface AtomicEditorConfig {
 
 const sourceTheme = EditorView.theme({
   "&.cm-atomic-source .cm-scroller": {
-    fontFamily: 'ui-monospace, "SFMono-Regular", "Cascadia Code", Consolas, monospace',
-    fontSize: "14px",
+    fontFamily: 'var(--atomic-editor-font, ui-monospace, "SFMono-Regular", "Cascadia Code", Consolas, monospace)',
+    fontSize: "var(--atomic-editor-body-size, 1rem)",
     overflowX: "hidden",
   },
-  "&.cm-atomic-source .cm-content": { maxWidth: "none", width: "calc(100% - 48px)", minWidth: "0", margin: "0 auto" },
+  "&.cm-atomic-source .cm-content": { maxWidth: "none", width: "calc(100% - clamp(24px, 8vw, 160px))", minWidth: "0", margin: "0 auto" },
   "&.cm-atomic-source .cm-line": { whiteSpace: "pre-wrap", overflowWrap: "anywhere", wordBreak: "break-word" },
   "&.cm-atomic-source .cm-gutters": { display: "flex" },
 });

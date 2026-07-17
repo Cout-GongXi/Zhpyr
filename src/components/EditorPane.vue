@@ -21,12 +21,13 @@ import {
   createEditor,
 } from "../editor/core/create-editor";
 import {
-  chooseAndOpenMarkdownFile,
+  chooseMarkdownPaths,
   chooseMarkdownSavePath,
   closeDocument,
   fileNameFromPath,
   isDesktopRuntime,
   listenForExternalDocumentChanges,
+  listenForExternalOpenRequests,
   openMarkdownPath,
   saveDocument,
   streamDocumentChunks,
@@ -36,6 +37,7 @@ import {
   type ExternalDocumentChange,
   type OpenDocumentMetadata,
   type Unlisten,
+  takeExternalOpenPaths,
 } from "../editor/files/tauri-files";
 import { createDocumentSync } from "../editor/sync/tauri-sync";
 import type { SyncState } from "../editor/sync/types";
@@ -77,7 +79,13 @@ import {
 } from "../commands/registry";
 import { requestAppInput } from "../ui/input-dialog";
 import { chooseUi, confirmUi, messageUi } from "../ui/feedback";
-import { listenForNativeImageDrops } from "../editor/atomic-platform";
+import { listenForNativeDrops } from "../editor/atomic-platform";
+import {
+  cancelDocumentHandoff,
+  claimDocumentHandoff,
+  registerDocumentHandoff,
+  type DocumentHandoff,
+} from "../session/window-handoff";
 
 const host = useTemplateRef<HTMLDivElement>("host");
 const pane = useTemplateRef<HTMLElement>("pane");
@@ -89,6 +97,7 @@ let currentPath: string | undefined;
 let sessionManager: DocumentSessionManager | undefined;
 let busy = false;
 let unlistenExternalChanges: Unlisten | undefined;
+let unlistenExternalOpen: Unlisten | undefined;
 let unlistenNativeCommands: Unlisten | undefined;
 let unlistenImageDrops: Unlisten | undefined;
 const commandDisposers: Array<() => void> = [];
@@ -469,9 +478,11 @@ function syncActiveSession(): void {
 async function autoSaveSession(session: DocumentSession): Promise<boolean> {
   if (!session.tab.dirty) return true;
   if (!session.tab.path) {
+    const saved = await saveSession(session, false);
+    if (saved) return true;
     await queueSessionPersistence();
-    ui.statusText = "未命名文档已保存恢复草稿";
-    return true;
+    ui.statusText = "尚未写入本地文件，已保留恢复草稿";
+    return false;
   }
   if (session.tab.externalConflict) {
     ui.statusText = "检测到外部修改，已保留恢复草稿";
@@ -556,20 +567,33 @@ async function openFile(): Promise<void> {
     ui.statusText = "文件操作仅在桌面端可用";
     return;
   }
-  let metadata: OpenDocumentMetadata | undefined;
   try {
-    metadata = await chooseAndOpenMarkdownFile(ui.startupDirectory ?? undefined);
-    if (!metadata) return;
-    busy = true;
-    if (await loadOpenedDocument(metadata)) {
-      await watchDocument(metadata.documentId, metadata.path);
-    }
+    const paths = await chooseMarkdownPaths(ui.startupDirectory ?? undefined);
+    if (!paths.length) return;
+    await openMarkdownPaths(paths);
   } catch (error) {
     console.error("Failed to open document", error);
     ui.statusText = "打开失败";
   } finally {
     busy = false;
   }
+}
+
+async function replacePristineUntitledIfNeeded(): Promise<void> {
+  const candidates = ui.documentTabs.filter((tab) => {
+    if (tab.path || tab.dirty || tab.loading !== "idle") return false;
+    return sessionManager?.session(tab.id)?.state.doc.length === 0;
+  });
+  if (candidates.length !== 1) return;
+  await sessionManager?.close(candidates[0].id, "discard");
+  syncActiveSession();
+}
+
+async function openMarkdownPaths(paths: readonly string[]): Promise<void> {
+  const markdownPaths = paths.filter((path) => /\.(?:md|markdown)$/i.test(path));
+  if (!markdownPaths.length) return;
+  await replacePristineUntitledIfNeeded();
+  for (const path of markdownPaths) await openWorkspaceMarkdown(path);
 }
 
 async function openWorkspaceMarkdown(path: string): Promise<void> {
@@ -674,6 +698,107 @@ async function runTabContextAction(action: WorkspaceMenuAction | "close", tab: D
   await activateTab(tab.id);
   const node = workspaceNodeFromFilePath(tab.path);
   await runTabNodeAction(action, node);
+}
+
+async function detachTab(tab: DocumentTab, screenX: number, screenY: number): Promise<void> {
+  if (!isDesktopRuntime() || busy) return;
+  const session = sessionManager?.session(tab.id);
+  const persisted = sessionManager?.persistedTabs().find((entry) => entry.id === tab.id);
+  if (!session || !persisted) return;
+  const token = crypto.randomUUID();
+  try {
+    busy = true;
+    await session.sync?.flush();
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+    const { once } = await import("@tauri-apps/api/event");
+    const handoff: DocumentHandoff = {
+      token,
+      sourceWindow: getCurrentWindow().label,
+      documentId: tab.documentId,
+      title: tab.title,
+      path: tab.path,
+      encoding: tab.encoding,
+      dirty: tab.dirty,
+      selectionAnchor: persisted.selectionAnchor,
+      selectionHead: persisted.selectionHead,
+      documentAnchor: persisted.documentAnchor,
+      editorMode: ui.editorMode,
+      revision: 0,
+      chars: 0,
+      lines: 0,
+    };
+    await registerDocumentHandoff(handoff);
+    const completed = new Promise<void>(async (resolve, reject) => {
+      const unlisten = await once<{ token: string }>("document-handoff-complete", (event) => {
+        if (event.payload.token !== token) return;
+        unlisten();
+        resolve();
+      });
+      window.setTimeout(() => { unlisten(); reject(new Error("新窗口载入超时")); }, 15_000);
+    });
+    const child = new WebviewWindow(`zphyr-${Date.now()}`, {
+      url: `/?handoff=${encodeURIComponent(token)}`,
+      title: tab.title,
+      width: 1100,
+      height: 760,
+      minWidth: 680,
+      minHeight: 480,
+      x: Math.max(0, Math.round(screenX - 120)),
+      y: Math.max(0, Math.round(screenY - 14)),
+    });
+    await new Promise<void>((resolve, reject) => {
+      void child.once("tauri://created", () => resolve());
+      void child.once<string>("tauri://error", (event) => reject(new Error(event.payload)));
+    });
+    await completed;
+    await session.sync?.dispose();
+    sessionManager?.detach(tab.id);
+    syncActiveSession();
+    if (ui.documentTabs.length === 0) await newFile();
+  } catch (error) {
+    await cancelDocumentHandoff(token).catch(() => undefined);
+    console.error("Failed to detach document tab", error);
+    ui.statusText = "标签移出失败";
+  } finally {
+    busy = false;
+  }
+}
+
+async function restoreWindowHandoff(token: string): Promise<boolean> {
+  const handoff = await claimDocumentHandoff(token);
+  const sync = await createDocumentSync({
+    documentId: handoff.documentId,
+    initialText: "",
+    initializeDocument: false,
+    initialRevision: handoff.revision,
+    onSyncStateChange: reportSyncState,
+  });
+  const tabId = crypto.randomUUID();
+  sessionManager?.add({
+    tab: {
+      id: tabId, documentId: handoff.documentId, title: handoff.title, path: handoff.path,
+      encoding: handoff.encoding, dirty: handoff.dirty, externalConflict: false, loading: "restoring",
+    },
+    document: "", editable: false, deferPreview: true, themeId: ui.themeId,
+    editorMode: handoff.editorMode, sync,
+  });
+  await streamDocumentChunks({
+    documentId: handoff.documentId,
+    path: handoff.path ?? "",
+    encoding: handoff.encoding,
+    bytes: 0,
+    chars: handoff.chars,
+    lines: handoff.lines,
+    revision: handoff.revision,
+    diskHash: "",
+  }, (chunk) => sessionManager?.appendChunk(tabId, chunk.text));
+  sessionManager?.finishLoading(tabId, handoff.editorMode);
+  sessionManager?.restorePosition(tabId, handoff.selectionAnchor, handoff.selectionHead, handoff.documentAnchor);
+  syncActiveSession();
+  const { emitTo } = await import("@tauri-apps/api/event");
+  await emitTo(handoff.sourceWindow, "document-handoff-complete", { token });
+  return true;
 }
 
 async function handleWorkspaceTreeEvent(event: WorkspaceTreeEvent): Promise<void> {
@@ -1050,12 +1175,18 @@ onMounted(async () => {
   window.addEventListener("blur", handleWindowBlur);
   window.addEventListener("zphyr-asset-error", handleAssetError);
   unlistenExternalChanges = await listenForExternalDocumentChanges(handleExternalChange);
+  unlistenExternalOpen = await listenForExternalOpenRequests((paths) => void takeExternalOpenPaths()
+    .then((pending) => openMarkdownPaths(pending.length ? pending : paths)));
   unlistenNativeCommands = await listenForNativeCommands();
-  unlistenImageDrops = await listenForNativeImageDrops(editorView.value).catch((error) => {
+  unlistenImageDrops = await listenForNativeDrops(editorView.value, openMarkdownPaths).catch((error) => {
     console.error("Failed to install native image drop listener", error);
     return undefined;
   });
-  const restored = await restoreConfiguredSession().catch((error) => {
+  const handoffToken = new URLSearchParams(window.location.search).get("handoff");
+  const restored = handoffToken ? await restoreWindowHandoff(handoffToken).catch((error) => {
+    console.error("Failed to restore window handoff", error);
+    return false;
+  }) : await restoreConfiguredSession().catch((error) => {
     console.error("Failed to restore app session", error);
     return false;
   });
@@ -1063,6 +1194,8 @@ onMounted(async () => {
   installScrollTestHarness();
   const requestedFile = new URLSearchParams(window.location.search).get("openFile");
   if (requestedFile) await openWorkspaceMarkdown(requestedFile);
+  const externalPaths = await takeExternalOpenPaths();
+  if (externalPaths.length) await openMarkdownPaths(externalPaths);
 });
 
 onBeforeUnmount(() => {
@@ -1076,6 +1209,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("zphyr-asset-error", handleAssetError);
   unlistenExternalChanges?.();
   unlistenExternalChanges = undefined;
+  unlistenExternalOpen?.();
+  unlistenExternalOpen = undefined;
   unlistenNativeCommands?.();
   unlistenNativeCommands = undefined;
   unlistenImageDrops?.();
@@ -1108,6 +1243,7 @@ defineExpose({
   activateTab,
   closeTab,
   runTabContextAction,
+  detachTab,
 });
 </script>
 

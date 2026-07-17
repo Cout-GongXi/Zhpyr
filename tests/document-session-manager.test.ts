@@ -112,6 +112,32 @@ describe("DocumentSessionManager with Atomic EditorState", () => {
     expect(secondSync.push).toHaveBeenCalled();
   });
 
+  it("detaches a tab without disposing its Rope sync for window handoff", () => {
+    const onCloseDocument = vi.fn(async () => undefined);
+    const manager = createManager({ onCloseDocument });
+    const documentSync = sync();
+    manager.add({
+      tab: tab("one", null),
+      document: "unsaved handoff",
+      themeId: "paper",
+      editorMode: "wysiwyg",
+      sync: documentSync,
+    });
+    manager.add({
+      tab: tab("two"),
+      document: "remaining",
+      themeId: "paper",
+      editorMode: "wysiwyg",
+      sync: sync(),
+    });
+
+    expect(manager.detach("one")).toBe(true);
+    expect(manager.session("one")).toBeNull();
+    expect(manager.tabOrder()).toEqual(["two"]);
+    expect(documentSync.dispose).not.toHaveBeenCalled();
+    expect(onCloseDocument).not.toHaveBeenCalled();
+  });
+
   it("reconfigures the active tab in place so the cursor remains the mode-switch anchor", () => {
     const manager = createManager();
     const source = Array.from({ length: 40 }, (_, index) => `paragraph ${index}`).join("\n\n");

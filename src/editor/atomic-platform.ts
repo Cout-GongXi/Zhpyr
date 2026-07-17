@@ -133,6 +133,26 @@ export const zphyrAtomicPlatformServices: Partial<AtomicPlatformServices> = {
     });
     return typeof selected === "string" ? [selected] : selected ?? [];
   },
+  async readClipboardImage() {
+    if (!("__TAURI_INTERNALS__" in window)) return null;
+    const { readImage } = await import("@tauri-apps/plugin-clipboard-manager");
+    const image = await readImage();
+    const [{ width, height }, rgba] = await Promise.all([image.size(), image.rgba()]);
+    if (!width || !height) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("无法读取剪贴板图片");
+    const pixels = new Uint8ClampedArray(rgba.byteLength);
+    pixels.set(rgba);
+    context.putImageData(new ImageData(pixels, width, height), 0, 0);
+    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(
+      (value) => value ? resolve(value) : reject(new Error("无法编码剪贴板图片")),
+      "image/png",
+    ));
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), fileName: `${crypto.randomUUID()}.png` };
+  },
   importImagePath(path, context) {
     return invokeAssetMutation("import_image_file", context, { path });
   },
@@ -210,11 +230,16 @@ async function invokeAssetOperation(command: string, operationId: string): Promi
   await invoke(command, { operationId });
 }
 
-export async function listenForNativeImageDrops(view: EditorView): Promise<() => void> {
+export async function listenForNativeDrops(
+  view: EditorView,
+  openMarkdownPaths: (paths: readonly string[]) => void | Promise<void>,
+): Promise<() => void> {
   if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
   const { getCurrentWebview } = await import("@tauri-apps/api/webview");
   return getCurrentWebview().onDragDropEvent((event) => {
     if (event.payload.type !== "drop") return;
+    const markdownPaths = event.payload.paths.filter((path) => /\.(?:md|markdown)$/i.test(path));
+    if (markdownPaths.length) void openMarkdownPaths(markdownPaths);
     const paths = event.payload.paths.filter((path) =>
       /\.(?:png|jpe?g|gif|webp|avif|bmp)$/i.test(path)
     );

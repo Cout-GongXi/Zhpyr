@@ -37,7 +37,8 @@
  * frame can still be wide (for search UI, sidebars, etc.) — only the
  * text column is narrowed. */
 .atomic-cm-editor .cm-content {
-  max-width: var(--atomic-editor-measure, 70ch);
+  width: min(calc(100% - clamp(24px, 8vw, 160px)), var(--atomic-editor-measure, clamp(62ch, calc(52ch + 18vw), 92ch)));
+  max-width: none;
   margin-inline: auto;
   padding-inline: 0.5rem;
   font-family: var(--atomic-editor-font, system-ui, -apple-system, BlinkMacSystemFont, sans-serif);
@@ -58,48 +59,49 @@
  * surprise. The empty markdown line before a heading (which almost
  * every real doc has) supplies the rest of the rhythm naturally. */
 .cm-line.cm-atomic-h1 {
-  font-size: 1.35em;
-  font-weight: 700;
-  line-height: 1.3;
+  font-size: 1.8em;
+  font-weight: 760;
+  line-height: 1.22;
   letter-spacing: -0.015em;
-  padding-top: 0.15em;
-  padding-bottom: 0.1em;
+  padding-top: 0.32em;
+  padding-bottom: 0.16em;
   color: var(--atomic-editor-fg, #dcddde);
 }
 
 .cm-line.cm-atomic-h2 {
-  font-size: 1.2em;
-  font-weight: 700;
-  line-height: 1.35;
-  padding-top: 0.15em;
-  padding-bottom: 0.1em;
+  font-size: 1.52em;
+  font-weight: 730;
+  line-height: 1.26;
+  padding-top: 0.28em;
+  padding-bottom: 0.14em;
   color: var(--atomic-editor-fg, #dcddde);
 }
 
 .cm-line.cm-atomic-h3 {
-  font-size: 1.1em;
-  font-weight: 600;
-  line-height: 1.4;
-  padding-top: 0.12em;
+  font-size: 1.3em;
+  font-weight: 680;
+  line-height: 1.32;
+  padding-top: 0.22em;
+  padding-bottom: 0.1em;
   color: var(--atomic-editor-fg, #dcddde);
 }
 
 .cm-line.cm-atomic-h4 {
-  font-size: 1em;
-  font-weight: 600;
-  padding-top: 0.1em;
+  font-size: 1.16em;
+  font-weight: 650;
+  padding-top: 0.18em;
   color: var(--atomic-editor-fg, #dcddde);
 }
 
 .cm-line.cm-atomic-h5 {
-  font-size: 0.95em;
+  font-size: 1.06em;
   font-weight: 600;
   padding-top: 0.08em;
   color: var(--atomic-editor-fg, #dcddde);
 }
 
 .cm-line.cm-atomic-h6 {
-  font-size: 0.9em;
+  font-size: 1em;
   font-weight: 600;
   letter-spacing: 0.03em;
   text-transform: uppercase;

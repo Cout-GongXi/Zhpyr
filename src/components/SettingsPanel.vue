@@ -139,7 +139,7 @@ function endResize(event: PointerEvent): void {
             @update:value="activeSection = $event as 'file' | 'appearance'"
           />
           <div class="settings-content">
-            <NForm v-if="activeSection === 'file'" label-placement="left" label-width="190">
+            <NForm v-if="activeSection === 'file'" label-placement="top" class="settings-form">
               <h2>文件</h2>
               <h3>启动选项</h3>
               <NFormItem label="启动时">
@@ -161,7 +161,7 @@ function endResize(event: PointerEvent): void {
               <NFormItem label="失去焦点时自动保存"><NSwitch v-model:value="ui.autoSaveOnWindowBlur" /></NFormItem>
             </NForm>
 
-            <NForm v-else label-placement="left" label-width="190">
+            <NForm v-else label-placement="top" class="settings-form">
               <h2>外观</h2>
               <h3>侧边栏</h3>
               <NFormItem label="启动时显示侧边栏"><NSwitch v-model:value="ui.showSidebarOnStartup" /></NFormItem>
@@ -178,7 +178,7 @@ function endResize(event: PointerEvent): void {
                 <NInputNumber v-model:value="ui.fontSize" :min="12" :max="32" :step="1" />
               </NFormItem>
               <h3>缩放</h3>
-              <NFormItem label="Command/Ctrl + 滚轮"><NSwitch v-model:value="ui.enableModWheelZoom" /></NFormItem>
+              <NFormItem label="滚轮缩放"><NSwitch v-model:value="ui.enableModWheelZoom" /></NFormItem>
               <NFormItem label="文档缩放">
                 <div class="settings-slider-control">
                   <NSlider v-model:value="ui.documentZoom" :min="50" :max="200" :step="10" />

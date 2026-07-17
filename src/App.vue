@@ -15,6 +15,8 @@ import {
   AddOutline,
   AlbumsOutline,
   CodeSlashOutline,
+  EyeOutline,
+  MenuOutline,
   MoonOutline,
   SettingsOutline,
   SunnyOutline,
@@ -23,6 +25,7 @@ import EditorPane from "./components/EditorPane.vue";
 import DocumentTabBar from "./components/DocumentTabBar.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
 import UiFeedbackHost from "./components/UiFeedbackHost.vue";
+import AppContextMenu from "./components/AppContextMenu.vue";
 import { useUiStore } from "./stores/ui";
 import { applyDocumentTheme, naiveThemeOverrides } from "./theme";
 import { appCommands } from "./commands/registry";
@@ -48,9 +51,13 @@ watchEffect(() => {
   document.documentElement.dataset.editorFont = ui.fontFamily;
   const fontStack = editorFontStack(ui.fontFamily);
   document.documentElement.style.setProperty("--editor-font", fontStack);
+  document.documentElement.style.setProperty("--atomic-editor-font", fontStack);
   document.documentElement.style.setProperty("--heading-font", fontStack);
-  document.documentElement.style.setProperty("--editor-body-size", `${ui.fontSize}px`);
-  document.documentElement.style.setProperty("--editor-zoom", String(ui.documentZoom / 100));
+  const fontSize = Number.isFinite(ui.fontSize) ? Math.min(32, Math.max(12, ui.fontSize)) : 17;
+  const zoom = Number.isFinite(ui.documentZoom) ? Math.min(200, Math.max(50, ui.documentZoom)) : 100;
+  document.documentElement.style.setProperty("--editor-body-size", `${fontSize}px`);
+  document.documentElement.style.setProperty("--editor-zoom", String(zoom / 100));
+  document.documentElement.style.setProperty("--atomic-editor-body-size", `calc(${fontSize}px * ${zoom / 100})`);
 });
 
 function isInteractiveTitlebarTarget(target: EventTarget | null): boolean {
@@ -107,38 +114,39 @@ function handleTitlebarDoubleClick(event: MouseEvent): void {
                 @select="editorPane?.activateTab"
                 @close="editorPane?.closeTab"
                 @tab-menu-action="editorPane?.runTabContextAction"
+                @detach="editorPane?.detachTab"
               />
               <div class="titlebar__actions" data-no-drag>
                 <NTooltip trigger="hover"><template #trigger>
-                  <NButton quaternary circle aria-label="新建文档" @click="appCommands.execute('file.new')">
+                  <NButton quaternary class="titlebar-action" aria-label="新建文档" @click="appCommands.execute('file.new')">
                     <template #icon><NIcon><AddOutline /></NIcon></template>
                   </NButton>
                 </template>新建文档</NTooltip>
                 <NTooltip trigger="hover"><template #trigger>
                   <NButton
-                    quaternary circle
+                    quaternary class="titlebar-action"
                     :aria-label="ui.sidebarVisible ? '收起侧栏' : '显示侧栏'"
                     :aria-pressed="ui.sidebarVisible"
                     @click="appCommands.execute('view.toggleSidebar')"
-                  ><template #icon><NIcon><AlbumsOutline /></NIcon></template></NButton>
+                  ><template #icon><NIcon><AlbumsOutline v-if="ui.sidebarVisible" /><MenuOutline v-else /></NIcon></template></NButton>
                 </template>{{ ui.sidebarVisible ? "收起侧栏" : "显示侧栏" }}</NTooltip>
                 <NTooltip trigger="hover"><template #trigger>
                   <NButton
-                    quaternary circle
+                    quaternary class="titlebar-action"
                     :aria-label="ui.editorMode === 'wysiwyg' ? '切换到源码模式' : '切换到所见即所得模式'"
                     :aria-pressed="ui.editorMode === 'source'"
                     @click="appCommands.execute('view.toggleSourceMode')"
-                  ><template #icon><NIcon><CodeSlashOutline /></NIcon></template></NButton>
+                  ><template #icon><NIcon><CodeSlashOutline v-if="ui.editorMode === 'wysiwyg'" /><EyeOutline v-else /></NIcon></template></NButton>
                 </template>{{ ui.editorMode === "wysiwyg" ? "切换到源码模式" : "切换到所见即所得模式" }}</NTooltip>
                 <NTooltip trigger="hover"><template #trigger>
                   <NButton
-                    quaternary circle
+                    quaternary class="titlebar-action"
                     :aria-label="ui.colorMode === 'dark' ? '切换到浅色模式' : '切换到深色模式'"
                     @click="appCommands.execute('view.toggleTheme')"
                   ><template #icon><NIcon><SunnyOutline v-if="ui.colorMode === 'dark'" /><MoonOutline v-else /></NIcon></template></NButton>
                 </template>{{ ui.colorMode === "dark" ? "切换到浅色模式" : "切换到深色模式" }}</NTooltip>
                 <NTooltip trigger="hover"><template #trigger>
-                  <NButton quaternary circle aria-label="设置" @click="appCommands.execute('app.openSettings')">
+                  <NButton quaternary class="titlebar-action" aria-label="设置" @click="appCommands.execute('app.openSettings')">
                     <template #icon><NIcon><SettingsOutline /></NIcon></template>
                   </NButton>
                 </template>设置</NTooltip>
@@ -147,6 +155,7 @@ function handleTitlebarDoubleClick(event: MouseEvent): void {
             <EditorPane ref="editorPane" />
             <SettingsPanel v-if="ui.settingsVisible" />
             <UiFeedbackHost />
+            <AppContextMenu />
           </main>
         </NModalProvider>
       </NMessageProvider>
