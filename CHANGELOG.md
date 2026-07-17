@@ -8,16 +8,19 @@ All notable changes to Zphyr are documented here. The project follows Keep a Cha
 
 - Markdown file associations, single-instance external-open routing, native Markdown drops, and lossless editable tab detachment.
 - Inline workspace creation/rename, guarded drag moves, and localized application context menus.
+- Tab context actions for closing every tab or only the tabs to the right, with one dirty-batch decision.
 
 ### Changed
 
 - Clipboard images now use UUID asset names and a Tauri clipboard fallback; source/WYSIWYG font and zoom settings share the same variables.
 - The titlebar and controls are 28px, action buttons use rounded-square hover surfaces, and the reading column and heading hierarchy are responsive.
+- Adjacent empty code fences remain editable through their language token and render only after Enter creates a body line.
 
 ### Fixed
 
 - Setext outline candidates are validated by the Markdown grammar, preventing list/thematic-break content from appearing as headings.
 - Untitled autosave now asks for a real path first and clearly distinguishes a recovery draft after cancellation.
+- Closing the last document now leaves an empty read-only editor instead of immediately recreating an untitled tab; pressed titlebar actions no longer retain a dark background.
 
 ## [1.0.0] - 2026-07-16
 

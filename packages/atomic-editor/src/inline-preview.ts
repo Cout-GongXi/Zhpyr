@@ -230,6 +230,14 @@ const INLINE_MARK_CLASS: Record<string, string> = {
   Link: 'cm-atomic-link',
 };
 
+function isPendingFencedCode(doc: Text, from: number, to: number): boolean {
+  const first = doc.lineAt(from);
+  const last = doc.lineAt(Math.max(from, to - 1));
+  return last.number === first.number + 1 &&
+    /^\s{0,3}(`{3,}|~{3,}).*$/.test(first.text) &&
+    /^\s{0,3}(`{3,}|~{3,})\s*$/.test(last.text);
+}
+
 // A Link can contain two URL nodes when its visible label is itself a
 // URL: `[https://label](https://destination)`. Only the node after the
 // closing `]` is the destination syntax that should collapse. Treating
@@ -433,6 +441,7 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
   // aren't included; they already have their own widget UX and the
   // line-based reveal is the right fit for `![alt](url)`.
   const activeLinkStarts = new Set<number>();
+  const pendingFencedCodeStarts = new Set<number>();
 
   // Single pre-order walk. A tree walk visits a parent before its
   // children, which lets us compute two pieces of look-ahead state on
@@ -453,6 +462,9 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
     to: visibleRange.to,
     enter: (node) => {
       if (node.name === 'FencedCode') {
+        if (isPendingFencedCode(doc, node.from, node.to)) {
+          pendingFencedCodeStarts.add(node.from);
+        }
         const firstLine = doc.lineAt(node.from).number;
         const lastLine = doc.lineAt(node.to).number;
         let anyActive = false;
@@ -478,7 +490,7 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
         }
       }
       const lineClass = LINE_CLASS_BY_BLOCK[node.name];
-      if (lineClass) {
+      if (lineClass && !(node.name === 'FencedCode' && pendingFencedCodeStarts.has(node.from))) {
         const firstLine = doc.lineAt(node.from);
         const lastLine = doc.lineAt(node.to);
         for (let n = firstLine.number; n <= lastLine.number; n++) {
@@ -506,7 +518,7 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
           // The Atomic code header owns the language control in live preview.
           // Fence markers stay hidden even while the code body has focus;
           // source mode remains the escape hatch for editing raw markers.
-          shouldHide = true;
+          shouldHide = !pendingFencedCodeStarts.has(fencedParent.from);
         } else if (LINK_CHILD_SYNTAX.has(node.name)) {
           let parent = node.node.parent;
           while (parent && parent.name !== 'Link' && parent.name !== 'Image') {

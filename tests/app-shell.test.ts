@@ -82,6 +82,8 @@ describe("phase three application shell", () => {
     expect(app).toContain("<NMessageProvider");
     expect(app).toContain("@tab-menu-action=\"editorPane?.runTabContextAction\"");
     expect(tabs).toContain("@contextmenu");
+    expect(tabs).toContain("关闭右侧标签");
+    expect(tabs).toContain("关闭所有标签");
     expect(tabs).toContain("<NDropdown");
     expect(tabs).toContain("<NTabs");
     expect(tabs).toContain(':tabs-padding="0"');
@@ -95,6 +97,10 @@ describe("phase three application shell", () => {
     expect(css).toContain("height: 28px");
     expect(css).toContain("border-radius: 6px");
     expect(css).toContain(".titlebar__actions .titlebar-action.n-button:hover");
+    const titlebarActionRule = css.match(/\.titlebar__actions \.titlebar-action\.n-button\s*\{([^}]*)\}/s)?.[1] ?? "";
+    expect(titlebarActionRule).toContain("background: transparent");
+    expect(css).not.toContain('.titlebar-action.n-button[aria-pressed="true"]');
+    expect(css).toContain(".titlebar__actions .titlebar-action.n-button:focus-visible");
     expect(css).toContain(".app-shell.is-macos:not(.is-sidebar-visible) .titlebar");
     const tabWrapperRule = css.match(/\.document-tabbar \.n-tabs-tab-wrapper\s*\{([^}]*)\}/s)?.[1] ?? "";
     const tabLabelRule = css.match(/\.document-tabbar \.n-tabs-tab__label\s*\{([^}]*)\}/s)?.[1] ?? "";

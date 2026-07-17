@@ -126,7 +126,13 @@ export const useUiStore = defineStore("ui", () => {
     documentTabs.value = tabs.map((tab) => ({ ...tab }));
     activeTabId.value = activeId;
     const active = documentTabs.value.find((tab) => tab.id === activeId);
-    if (!active) return;
+    if (!active) {
+      activeTitle.value = "Zphyr";
+      activeEncoding.value = "UTF-8";
+      isDirty.value = false;
+      hasExternalChange.value = false;
+      return;
+    }
     activeTitle.value = active.title;
     activeEncoding.value = active.encoding;
     isDirty.value = active.dirty;

@@ -19,6 +19,7 @@ import { NButton } from "naive-ui";
 import SidebarPanel from "./SidebarPanel.vue";
 import {
   createEditor,
+  createEditorState,
 } from "../editor/core/create-editor";
 import {
   chooseMarkdownPaths,
@@ -86,6 +87,13 @@ import {
   registerDocumentHandoff,
   type DocumentHandoff,
 } from "../session/window-handoff";
+import {
+  executeBatchClose,
+  tabIdsForCloseAction,
+  type BatchCloseDecision,
+  type BatchCloseResult,
+  type TabMenuAction,
+} from "../session/tab-actions";
 
 const host = useTemplateRef<HTMLDivElement>("host");
 const pane = useTemplateRef<HTMLElement>("pane");
@@ -686,9 +694,14 @@ async function runTabNodeAction(
   }
 }
 
-async function runTabContextAction(action: WorkspaceMenuAction | "close", tab: DocumentTab): Promise<void> {
+async function runTabContextAction(action: TabMenuAction, tab: DocumentTab): Promise<void> {
   if (action === "close") {
     await closeTab(tab.id);
+    return;
+  }
+  if (action === "close-right" || action === "close-all") {
+    const ids = tabIdsForCloseAction(ui.documentTabs, tab.id, action);
+    await closeTabs(ids);
     return;
   }
   if (!tab.path) {
@@ -971,7 +984,66 @@ async function closeTab(tabId: string): Promise<void> {
   }
   const result = await sessionManager?.close(tabId, decision);
   syncActiveSession();
-  if (result === "closed" && ui.documentTabs.length === 0) await newFile();
+  if (result === "closed" && ui.documentTabs.length === 0) resetEmptyEditor();
+}
+
+function resetEmptyEditor(): void {
+  if (!editorView.value || ui.documentTabs.length !== 0) return;
+  currentDocumentId = "empty";
+  currentPath = undefined;
+  outlineItems.value = [];
+  activeOutlineId.value = null;
+  ui.activeCharacterCount = 0;
+  editorView.value.setState(createEditorState({
+    document: "",
+    documentId: "empty",
+    editable: false,
+    themeId: ui.themeId,
+    editorMode: ui.editorMode,
+    onOutlineChange: updateOutline,
+  }));
+  editorView.value.requestMeasure();
+}
+
+async function closeTabs(tabIds: readonly string[]): Promise<BatchCloseResult> {
+  const sessions = tabIds.flatMap((tabId) => {
+    const session = sessionManager?.session(tabId);
+    return session ? [session] : [];
+  });
+  if (!sessions.length) return "closed";
+
+  const dirtySessions = sessions.filter((session) => session.tab.dirty);
+  let decision: BatchCloseDecision = "discard-all";
+  if (dirtySessions.length) {
+    decision = await chooseUi(
+      "关闭多个文档",
+      `共有 ${dirtySessions.length} 个文档尚未保存。`,
+      [
+        { value: "save-all", label: "全部保存", type: "primary" },
+        { value: "discard-all", label: "全部不保存", type: "error" },
+        { value: "cancel", label: "取消" },
+      ],
+    ) ?? "cancel";
+  }
+  const sessionsById = new Map(sessions.map((session) => [session.tab.id, session]));
+  const result = await executeBatchClose(
+    sessions.map((session) => session.tab.id),
+    new Set(dirtySessions.map((session) => session.tab.id)),
+    decision,
+    {
+      save: async (tabId) => {
+        const session = sessionsById.get(tabId);
+        return session ? saveSession(session, false) : false;
+      },
+      close: async (tabId) => {
+        await sessionManager?.close(tabId, "discard");
+      },
+    },
+  );
+  if (result !== "closed") return result;
+  syncActiveSession();
+  resetEmptyEditor();
+  return result;
 }
 
 function handleExternalChange(change: ExternalDocumentChange): void {

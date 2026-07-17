@@ -263,13 +263,19 @@ textarea {
   width: 28px;
   height: 28px;
   border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
 }
 
 .titlebar__actions .titlebar-action.n-button:hover,
-.titlebar__actions .titlebar-action.n-button:active,
-.titlebar__actions .titlebar-action.n-button[aria-pressed="true"] {
+.titlebar__actions .titlebar-action.n-button:active {
   background: var(--surface-hover);
   box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+.titlebar__actions .titlebar-action.n-button:focus-visible {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--accent-color);
 }
 
 .editor-pane {

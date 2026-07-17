@@ -16,6 +16,7 @@ import {
 } from "@zphyr/atomic-editor";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createEditor, type CreateEditorOptions } from "../../src/editor/core/create-editor";
+import { autoCloseCodeFenceInput } from "../../packages/atomic-editor/src/edit-helpers";
 
 const views: ReturnType<typeof createEditor>[] = [];
 
@@ -278,6 +279,41 @@ describe("Zphyr Atomic editor contracts", () => {
     copy.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("const answer = 42;"));
     expect(copy.classList.contains("is-copied")).toBe(true);
+  });
+
+  it("keeps an adjacent empty fence editable until Enter creates the code body", () => {
+    const view = mount("");
+    view.focus();
+    view.dispatch({ changes: { from: 0, insert: "``" }, selection: { anchor: 2 } });
+    expect(autoCloseCodeFenceInput(view, 2, 2, "`")).toBe(true);
+    expect(view.state.doc.toString()).toBe("```\n```");
+    view.dispatch({ changes: { from: 3, insert: "java" }, selection: { anchor: 7 } });
+
+    expect(view.state.doc.toString()).toBe("```java\n```");
+    expect(view.dom.querySelector(".cm-atomic-code-header")).toBeNull();
+    expect(view.contentDOM.textContent).toContain("```java");
+
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    view.contentDOM.dispatchEvent(enter);
+
+    expect(enter.defaultPrevented).toBe(true);
+    expect(view.state.doc.toString()).toBe("```java\n\n```");
+    expect(view.dom.querySelector<HTMLInputElement>(".cm-atomic-code-language")?.value)
+      .toBe("java");
+    expect(view.dom.querySelector('[aria-label="复制代码"]')).not.toBeNull();
+    expect(view.state.doc.lineAt(view.state.selection.main.head).text).toBe("");
+  });
+
+  it("does not silently render or mutate an adjacent empty fence on load", () => {
+    const source = "```typescript\n```";
+    const view = mount(source);
+    expect(view.state.doc.toString()).toBe(source);
+    expect(view.dom.querySelector(".cm-atomic-code-header")).toBeNull();
+    expect(view.contentDOM.textContent).toContain("```typescript");
   });
 
   it("loads fenced-code grammars through CodeMirror language descriptions", async () => {

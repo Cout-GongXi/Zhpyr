@@ -203,10 +203,6 @@
   vertical-align: top;
 }
 
-.cm-line.cm-atomic-code-empty .cm-atomic-code-header {
-  border-radius: 10px;
-}
-
 .cm-atomic-code-language-wrap {
   position: relative;
   min-width: 0;

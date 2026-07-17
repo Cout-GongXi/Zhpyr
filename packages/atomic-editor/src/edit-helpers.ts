@@ -1,6 +1,6 @@
 import { syntaxTree } from '@codemirror/language';
-import { Prec } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import { Prec, type Extension } from '@codemirror/state';
+import { EditorView, keymap } from '@codemirror/view';
 import type { SyntaxNode } from '@lezer/common';
 
 // Resolve the ambiguity between an emphasis opener and an unordered-list
@@ -102,9 +102,10 @@ export const extendEmphasisPair = Prec.high(
 // etc.) and then press Enter into the fenced body. If the cursor is
 // already inside an open fenced block, we do nothing — in that context
 // typing ``` is likely the user's manual closing fence.
-export const autoCloseCodeFence = Prec.highest(
-  EditorView.inputHandler.of(autoCloseCodeFenceInput),
-);
+export const autoCloseCodeFence: Extension = [
+  Prec.highest(EditorView.inputHandler.of(autoCloseCodeFenceInput)),
+  Prec.highest(keymap.of([{ key: 'Enter', run: completePendingCodeFence }])),
+];
 
 export function autoCloseCodeFenceInput(
   view: EditorView,
@@ -140,6 +141,29 @@ export function autoCloseCodeFenceInput(
   view.dispatch({
     changes: { from, to: replaceTo, insert },
     selection: { anchor: from + 1 },
+  });
+  return true;
+}
+
+export function completePendingCodeFence(view: EditorView): boolean {
+  const selection = view.state.selection.main;
+  if (!selection.empty) return false;
+  const opening = view.state.doc.lineAt(selection.head);
+  if (selection.head !== opening.to || opening.number >= view.state.doc.lines) return false;
+  const match = opening.text.match(/^(\s{0,3})(`{3,})(.*)$/);
+  if (!match) return false;
+  const closing = view.state.doc.line(opening.number + 1);
+  const closingMatch = closing.text.match(/^(\s{0,3})(`{3,})\s*$/);
+  if (
+    !closingMatch ||
+    closingMatch[1] !== match[1] ||
+    closingMatch[2].length < match[2].length
+  ) return false;
+
+  view.dispatch({
+    changes: { from: closing.from, insert: `${match[1]}\n` },
+    selection: { anchor: closing.from + match[1].length },
+    userEvent: 'input',
   });
   return true;
 }

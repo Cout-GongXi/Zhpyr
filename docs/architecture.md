@@ -81,9 +81,11 @@ fence 的第一个 info token，并保留后续 suffix；候选只是输入辅�
 头部 Decoration 只扫描 `visibleRanges`，语法色由 Atomic highlight tags 消费当前
 `ThemeDefinition` 的 CSS token；Mermaid 围栏由 rich preview 独占。围栏正文背景直接使用
 主题文档背景，四周边框由同一主题前景/背景 token 混合生成；首尾正文行承担可测量的
-等行距 padding 和底部圆角。WYSIWYG 中 opening fence 始终隐藏，正文第一行行首的
-Backspace 由 Atomic 高优先级 keymap 拦截，语言 token 只能通过头部输入框修改。源码模式
-卸载头部并完整显示 opening fence、info string、正文和 closing fence。
+等行距 padding 和底部圆角。只有 opening/closing 相邻、尚无正文行的围栏属于 pending
+状态：WYSIWYG 保留其原始 Markdown，允许直接输入 info token；在 opening 行末按 Enter
+会通过 CodeMirror transaction 插入唯一空正文行，此后才挂载头部并隐藏围栏。渲染后正文
+第一行行首的 Backspace 由 Atomic 高优先级 keymap 拦截，语言 token 只能通过头部输入框
+修改。源码模式卸载头部并完整显示 opening fence、info string、正文和 closing fence。
 
 ## Vue 与 Naive UI
 
@@ -157,6 +159,10 @@ DocumentSync 和文档位置锚点，切换时使用 `setState`。document-conte
 88–172px，数量增加时等宽收缩，超出最小宽度后交回 Tabs 的滚动导航。标题文本自身
 `min-width: 0` 并使用 ellipsis，关闭按钮不参与压缩。macOS 侧栏折叠后单独预留原生
 traffic-light 区域；Windows 不增加该偏移。
+
+关闭单标签沿用逐文档确认；关闭右侧/全部标签先统一决定全部保存、全部不保存或取消。
+“全部保存”先完成所有目标的保存，再开始释放任何 session，避免保存失败造成部分关闭。
+最后一个标签关闭后共享 EditorView 切换到空白只读 EditorState，旧文档不可继续编辑。
 
 标题栏、标签、翻页控制和快捷按钮统一为 28px。标签拖出窗口时，源窗口先 flush 当前
 revision，在 Rust 侧登记只包含文档身份和标签元数据的一次性 handoff；目标窗口复用同一

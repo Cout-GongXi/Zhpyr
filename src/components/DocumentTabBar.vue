@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { NDropdown, NTabPane, NTabs, type DropdownOption } from "naive-ui";
 import type { DocumentTab } from "../session/models";
-import type { WorkspaceMenuAction } from "../workspace/context-menu";
+import type { TabMenuAction } from "../session/tab-actions";
 
 const props = defineProps<{
   tabs: readonly DocumentTab[];
@@ -12,7 +12,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   select: [tabId: string];
   close: [tabId: string];
-  tabMenuAction: [action: WorkspaceMenuAction | "close", tab: DocumentTab];
+  tabMenuAction: [action: TabMenuAction, tab: DocumentTab];
   detach: [tab: DocumentTab, screenX: number, screenY: number];
 }>();
 
@@ -26,18 +26,25 @@ let tabbarResizeObserver: ResizeObserver | null = null;
 const TAB_MIN_WIDTH = 88;
 const TAB_MAX_WIDTH = 172;
 const TAB_GAP = 0;
-const menuOptions: DropdownOption[] = [
-  { label: "关闭", key: "close" },
-  { type: "divider", key: "d0" },
-  { label: "在新窗口中打开", key: "new-window" },
-  { label: "创建副本", key: "duplicate" },
-  { label: "重命名", key: "rename" },
-  { label: "删除", key: "delete" },
-  { type: "divider", key: "d1" },
-  { label: "显示文件属性", key: "properties" },
-  { label: "复制文件路径", key: "copy-path" },
-  { label: "打开文件位置", key: "reveal" },
-];
+const menuOptions = computed<DropdownOption[]>(() => {
+  const index = menuTab.value
+    ? props.tabs.findIndex((tab) => tab.id === menuTab.value?.id)
+    : -1;
+  return [
+    { label: "关闭", key: "close" },
+    { label: "关闭右侧标签", key: "close-right", disabled: index < 0 || index >= props.tabs.length - 1 },
+    { label: "关闭所有标签", key: "close-all" },
+    { type: "divider", key: "d0" },
+    { label: "在新窗口中打开", key: "new-window" },
+    { label: "创建副本", key: "duplicate" },
+    { label: "重命名", key: "rename" },
+    { label: "删除", key: "delete" },
+    { type: "divider", key: "d1" },
+    { label: "显示文件属性", key: "properties" },
+    { label: "复制文件路径", key: "copy-path" },
+    { label: "打开文件位置", key: "reveal" },
+  ];
+});
 
 function showMenu(event: MouseEvent, tab: DocumentTab): void {
   event.preventDefault();
@@ -52,7 +59,11 @@ function showMenu(event: MouseEvent, tab: DocumentTab): void {
 function selectMenu(key: string | number): void {
   const tab = menuTab.value;
   menuVisible.value = false;
-  if (tab) emit("tabMenuAction", key as WorkspaceMenuAction | "close", tab);
+  if (tab) emit("tabMenuAction", key as TabMenuAction, tab);
+}
+
+function closeFromTabs(tabId: string | number): void {
+  emit("close", String(tabId));
 }
 
 function finishTabDrag(event: DragEvent, tab: DocumentTab): void {
@@ -98,7 +109,7 @@ onBeforeUnmount(() => tabbarResizeObserver?.disconnect());
       :value="props.activeTabId ?? undefined"
       :closable="true"
       @update:value="emit('select', String($event))"
-      @close="emit('close', String($event))"
+      @close="closeFromTabs"
     >
       <NTabPane
         v-for="tab in props.tabs"

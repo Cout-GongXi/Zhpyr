@@ -225,21 +225,18 @@ function buildDecorations(view: EditorView): DecorationSet {
       const firstContentNumber = first.number + 1;
       const lastContentNumber = hasClosingFence ? last.number - 1 : last.number;
       const hasContentLine = firstContentNumber <= lastContentNumber;
-      const openingClass = hasContentLine
-        ? 'cm-atomic-code-opening-line'
-        : 'cm-atomic-code-opening-line cm-atomic-code-empty';
+      if (!hasContentLine) return false;
+      const openingClass = 'cm-atomic-code-opening-line';
       ranges.push(Decoration.widget({ widget: new CodeHeaderWidget(info), side: -1 }).range(info.lineFrom));
       ranges.push(Decoration.line({ class: openingClass }).range(info.lineFrom));
-      if (hasContentLine) {
-        const firstContent = view.state.doc.line(firstContentNumber);
-        const lastContent = view.state.doc.line(lastContentNumber);
-        const contentClass = firstContent.number === lastContent.number
-          ? 'cm-atomic-code-first-content cm-atomic-code-last-content'
-          : 'cm-atomic-code-first-content';
-        ranges.push(Decoration.line({ class: contentClass }).range(firstContent.from));
-        if (lastContent.number !== firstContent.number) {
-          ranges.push(Decoration.line({ class: 'cm-atomic-code-last-content' }).range(lastContent.from));
-        }
+      const firstContent = view.state.doc.line(firstContentNumber);
+      const lastContent = view.state.doc.line(lastContentNumber);
+      const contentClass = firstContent.number === lastContent.number
+        ? 'cm-atomic-code-first-content cm-atomic-code-last-content'
+        : 'cm-atomic-code-first-content';
+      ranges.push(Decoration.line({ class: contentClass }).range(firstContent.from));
+      if (lastContent.number !== firstContent.number) {
+        ranges.push(Decoration.line({ class: 'cm-atomic-code-last-content' }).range(lastContent.from));
       }
       if (hasClosingFence) {
         const nextLine = last.to < view.state.doc.length
