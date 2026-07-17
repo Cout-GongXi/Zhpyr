@@ -29,6 +29,13 @@ import {
   type StartupBehavior,
 } from "../stores/ui";
 import { chooseMarkdownDirectory } from "../editor/files/tauri-files";
+import {
+  chooseAndImportEditorFonts,
+  deleteImportedEditorFont,
+  editorFontOptions,
+  importedEditorFonts,
+} from "../editor/fonts";
+import { confirmUi } from "../ui/feedback";
 
 const ui = useUiStore();
 const activeSection = ref<"file" | "appearance">("file");
@@ -48,18 +55,13 @@ const editorModeOptions: SelectOption[] = [
 ];
 const lightThemeOptions = LIGHT_THEME_IDS.map((id) => ({ label: THEMES[id].label, value: id }));
 const darkThemeOptions = DARK_THEME_IDS.map((id) => ({ label: THEMES[id].label, value: id }));
-const fontSuggestions = computed(() => [
-  "system",
-  "Inter",
-  "PingFang SC",
-  "Microsoft YaHei",
-  "Noto Sans CJK SC",
-  "Noto Serif CJK SC",
-  "Source Han Sans SC",
-  "Source Han Serif SC",
-  "SFMono-Regular",
-  "Cascadia Code",
-].map((value) => ({ label: value, value })));
+const fontSuggestions = computed<SelectOption[]>(() => [
+  ...editorFontOptions,
+  ...importedEditorFonts.value.map((font) => ({
+    label: `已导入 · ${font.displayName}`,
+    value: `imported:${font.id}`,
+  })),
+]);
 
 type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 let resize: {
@@ -74,6 +76,36 @@ let resize: {
 async function chooseStartupDirectory(): Promise<void> {
   const directory = await chooseMarkdownDirectory();
   if (directory) ui.startupDirectory = directory;
+}
+
+async function importFonts(): Promise<void> {
+  try {
+    const imported = await chooseAndImportEditorFonts();
+    if (!imported.length) return;
+    ui.fontFamily = `imported:${imported[0].id}`;
+    ui.statusText = `已导入 ${imported.length} 个字体`;
+  } catch (error) {
+    console.error("Failed to import fonts", error);
+    ui.statusText = `字体导入失败：${error instanceof Error ? error.message : "未知错误"}`;
+  }
+}
+
+async function removeFont(fontId: string, displayName: string): Promise<void> {
+  const confirmed = await confirmUi({
+    title: "删除导入字体",
+    content: `确定删除“${displayName}”吗？`,
+    confirmText: "删除",
+    danger: true,
+  });
+  if (!confirmed) return;
+  if (ui.fontFamily === `imported:${fontId}`) ui.fontFamily = "system";
+  try {
+    await deleteImportedEditorFont(fontId);
+    ui.statusText = "字体已删除";
+  } catch (error) {
+    console.error("Failed to delete imported font", error);
+    ui.statusText = "字体删除失败";
+  }
 }
 
 function startResize(event: PointerEvent, edge: ResizeEdge): void {
@@ -130,7 +162,7 @@ function endResize(event: PointerEvent): void {
         role="dialog"
         aria-modal="true"
       >
-        <template #header-extra><NButton quaternary @click="ui.closeSettings">完成</NButton></template>
+        <template #header-extra><NButton @click="ui.closeSettings">完成</NButton></template>
         <div class="settings-layout">
           <NMenu
             class="settings-navigation"
@@ -139,7 +171,7 @@ function endResize(event: PointerEvent): void {
             @update:value="activeSection = $event as 'file' | 'appearance'"
           />
           <div class="settings-content">
-            <NForm v-if="activeSection === 'file'" label-placement="top" class="settings-form">
+            <NForm v-if="activeSection === 'file'" label-placement="left" label-width="148" :show-feedback="false" class="settings-form">
               <h2>文件</h2>
               <h3>启动选项</h3>
               <NFormItem label="启动时">
@@ -153,7 +185,7 @@ function endResize(event: PointerEvent): void {
                 <div class="settings-directory-control">
                   <NInput :value="ui.startupDirectory ?? ''" readonly placeholder="尚未选择目录" />
                   <NButton @click="chooseStartupDirectory">选择</NButton>
-                  <NButton v-if="ui.startupDirectory" quaternary @click="ui.startupDirectory = null">清除</NButton>
+                  <NButton v-if="ui.startupDirectory" @click="ui.startupDirectory = null">清除</NButton>
                 </div>
               </NFormItem>
               <h3>保护与恢复</h3>
@@ -161,21 +193,33 @@ function endResize(event: PointerEvent): void {
               <NFormItem label="失去焦点时自动保存"><NSwitch v-model:value="ui.autoSaveOnWindowBlur" /></NFormItem>
             </NForm>
 
-            <NForm v-else label-placement="top" class="settings-form">
+            <NForm v-else label-placement="left" label-width="148" :show-feedback="false" class="settings-form">
               <h2>外观</h2>
               <h3>侧边栏</h3>
               <NFormItem label="启动时显示侧边栏"><NSwitch v-model:value="ui.showSidebarOnStartup" /></NFormItem>
               <h3>字体</h3>
               <NFormItem label="编辑字体">
-                <NSelect
-                  v-model:value="ui.fontFamily"
-                  filterable tag
-                  :options="fontSuggestions"
-                  placeholder="输入系统字体名称"
-                />
+                <div class="settings-font-control">
+                  <NSelect
+                    class="settings-font-select"
+                    v-model:value="ui.fontFamily"
+                    filterable tag
+                    :options="fontSuggestions"
+                    placeholder="输入系统字体名称"
+                  />
+                  <NButton size="small" @click="importFonts">导入字体</NButton>
+                </div>
+              </NFormItem>
+              <NFormItem v-if="importedEditorFonts.length" label="已导入字体">
+                <div class="settings-imported-fonts">
+                  <div v-for="font in importedEditorFonts" :key="font.id" class="settings-imported-font">
+                    <span :title="font.originalFileName">{{ font.displayName }}</span>
+                    <NButton size="tiny" @click="removeFont(font.id, font.displayName)">删除</NButton>
+                  </div>
+                </div>
               </NFormItem>
               <NFormItem label="字体大小">
-                <NInputNumber v-model:value="ui.fontSize" :min="12" :max="32" :step="1" />
+                <NInputNumber class="settings-font-size" v-model:value="ui.fontSize" :min="12" :max="32" :step="1" />
               </NFormItem>
               <h3>缩放</h3>
               <NFormItem label="滚轮缩放"><NSwitch v-model:value="ui.enableModWheelZoom" /></NFormItem>

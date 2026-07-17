@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { ViewUpdate } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
@@ -75,6 +77,7 @@ describe("Zphyr Atomic editor contracts", () => {
     expect(html?.shadowRoot?.querySelector("[style]")).toBeNull();
 
     const anchor = html?.shadowRoot?.querySelector<HTMLAnchorElement>("a");
+    expect(anchor?.getAttribute("href")).toBe("https://example.com");
     anchor?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     expect(openExternal).toHaveBeenCalledWith("https://example.com");
     await vi.waitFor(() => {
@@ -115,14 +118,50 @@ describe("Zphyr Atomic editor contracts", () => {
   it("removes active HTML and unsafe URLs before assigning preview HTML", () => {
     const sanitized = sanitizeHtmlBlock(
       '<style>body{display:none}</style><iframe src="https://evil.invalid"></iframe>' +
-      '<form><input autofocus></form><a href="javascript:alert(1)">bad</a><p data-x="1">ok</p>',
+      '<form><input autofocus></form><a href="javascript:alert(1)">bad</a>' +
+      '<p data-x="1" style="color:red;width:120px;position:fixed;background-image:url(https://evil.invalid/x)">ok</p>',
     );
     const template = document.createElement("template");
     template.innerHTML = sanitized;
     expect(template.content.querySelector("style, iframe, form, input")).toBeNull();
     expect(template.content.querySelector("a")?.hasAttribute("href")).toBe(false);
     expect(template.content.querySelector("[data-x]")).toBeNull();
-    expect(template.content.querySelector("p")?.textContent).toBe("ok");
+    const paragraph = template.content.querySelector<HTMLElement>("p");
+    expect(paragraph?.textContent).toBe("ok");
+    expect(paragraph?.style.color).toBe("red");
+    expect(paragraph?.style.width).toBe("120px");
+    expect(paragraph?.style.position).toBe("");
+    expect(paragraph?.style.backgroundImage).toBe("");
+  });
+
+  it("renders README-style HTML without a card and resolves relative images", async () => {
+    const source = '<p align="center"><img src="assets/icon.png" width="128" alt="Zphyr icon"></p>';
+    const loadImage = vi.fn(async () => ({
+      url: "data:image/png;base64,iVBORw0KGgo=",
+      width: 256,
+      height: 256,
+    }));
+    const resolveImage = vi.fn(() => "");
+    const view = mount(source, {
+      documentId: "readme",
+      documentPath: "/project/README.md",
+      platformServices: { resolveImage, loadImage },
+    });
+    const html = view.dom.querySelector<HTMLElement>(".cm-atomic-html")!;
+    expect(html).not.toBeNull();
+    expect(html.shadowRoot?.querySelector("p")?.getAttribute("align")).toBe("center");
+    const image = html.shadowRoot?.querySelector<HTMLImageElement>("img");
+    expect(image).not.toBeNull();
+    await vi.waitFor(() => expect(resolveImage).toHaveBeenCalledOnce());
+    expect(loadImage).toHaveBeenCalledOnce();
+    expect(loadImage).toHaveBeenCalledWith("assets/icon.png", {
+      documentId: "readme",
+      documentPath: "/project/README.md",
+    });
+    await vi.waitFor(() => expect(image?.src).toContain("data:image/png"));
+    expect(image?.width).toBe(128);
+    expect(image?.height).toBe(256);
+    expect(view.state.doc.toString()).toBe(source);
   });
 
   it("maintains an incremental outline and footnote index without indexing fenced code", () => {
@@ -233,6 +272,27 @@ describe("Zphyr Atomic editor contracts", () => {
     expect(view.state.doc.toString()).toBe("Before\n\nAfter");
     expect(undo(view)).toBe(true);
     expect(view.state.doc.toString()).toContain("| one | two |");
+  });
+
+  it("renders and edits CommonMark code spans inside table cells", () => {
+    const source = "| Command | Value |\n| --- | --- |\n| `npm run build` | ``a ` b`` and `x\\|y` |";
+    const view = mount(source);
+    const cells = view.dom.querySelectorAll<HTMLElement>("tbody .cm-atomic-table-cell-source");
+    expect(cells[0]?.querySelector(".cm-atomic-inline-code")?.textContent).toBe("npm run build");
+    expect(Array.from(cells[1]?.querySelectorAll(".cm-atomic-inline-code") ?? [])
+      .map((node) => node.textContent)).toEqual(["a ` b", "x|y"]);
+    const codeWrap = cells[0]?.querySelector<HTMLElement>(".cm-atomic-code-wrap")!;
+    const codeText = codeWrap.querySelector<HTMLElement>(".cm-atomic-inline-code")!.firstChild!;
+    const range = document.createRange();
+    range.setStart(codeText, 1);
+    range.collapse(true);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    cells[0]!.dispatchEvent(new FocusEvent("focus"));
+    cells[0]!.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
+    expect(codeWrap.classList.contains("active")).toBe(true);
+    expect(cells[0]?.textContent).toBe("`npm run build`");
+    expect(view.state.doc.toString()).toBe(source);
   });
 
   it("resizes the table with a confirmed 10 by 10 accessible grid", async () => {
@@ -352,6 +412,17 @@ describe("Zphyr Atomic editor contracts", () => {
     expect(view.state.doc.toString()).toBe(source);
     expect(view.dom.querySelector<HTMLInputElement>(".cm-atomic-code-language")?.value)
       .toBe("bash");
+  });
+
+  it("uses native text selection in preview and rectangle selection only in source mode", () => {
+    const source = "```text\nfirst line\nsecond line\n```";
+    const view = mount(source);
+    view.dispatch({ selection: { anchor: 0, head: source.length } });
+    expect(view.dom.querySelector(".cm-selectionLayer")).toBeNull();
+    expect(readFileSync(resolve("src/editor/core/create-editor.ts"), "utf8"))
+      .not.toContain("drawSelection(),");
+    expect(readFileSync(resolve("packages/atomic-editor/src/zphyr-editor.ts"), "utf8"))
+      .toContain("drawSelection(),");
   });
 
   it("leaves Mermaid exclusively under the rich preview extension", () => {
@@ -497,6 +568,30 @@ describe("Zphyr Atomic editor contracts", () => {
     scaledImage?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
     expect(view.state.selection.main.head).toBe(0);
     expect(view.dom.querySelector(".cm-line")?.textContent).toContain("<img");
+  });
+
+  it("applies local HTML image zoom through intrinsic dimensions", async () => {
+    const source = '<img src="00_开发环境搭建.assets/image.png" alt="计算机属性" style="zoom: 50%">';
+    const loadImage = vi.fn(async () => ({
+      url: "data:image/png;base64,iVBORw0KGgo=",
+      width: 800,
+      height: 400,
+    }));
+    const view = mount(source, {
+      documentId: "scaled-local-image",
+      documentPath: "/notes/page.md",
+      platformServices: { resolveImage: () => "", loadImage },
+    });
+
+    const image = view.dom.querySelector<HTMLImageElement>(".cm-atomic-image img")!;
+    await vi.waitFor(() => expect(image.src).toContain("data:image/png"));
+    expect(loadImage).toHaveBeenCalledWith("00_开发环境搭建.assets/image.png", {
+      documentId: "scaled-local-image",
+      documentPath: "/notes/page.md",
+    });
+    expect(image.width).toBe(400);
+    expect(image.height).toBe(200);
+    expect(image.style.zoom).toBe("1");
   });
 
   it("keeps secondary-click image menus from moving the selection into source", () => {

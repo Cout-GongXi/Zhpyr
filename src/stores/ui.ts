@@ -70,7 +70,7 @@ export const useUiStore = defineStore("ui", () => {
   const hasExternalChange = ref(false);
   const colorMode = ref<ColorMode>("light");
   const lightThemeId = ref<LightThemeId>("paper");
-  const darkThemeId = ref<DarkThemeId>("night");
+  const darkThemeId = ref<DarkThemeId>("catppuccin-macchiato");
   const themeId = computed(() =>
     colorMode.value === "light" ? lightThemeId.value : darkThemeId.value,
   );

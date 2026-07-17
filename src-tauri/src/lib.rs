@@ -1,10 +1,12 @@
 mod asset;
 mod document;
+mod font;
 mod session;
 mod workspace;
 
 use asset::{AssetMutation, AssetService};
 use document::{DocumentChunk, DocumentManager, DocumentSnapshot, OpenDocument, TextEdit};
+use font::{FontStore, ImportedFontMetadata};
 use session::SessionStore;
 use std::{collections::HashMap, sync::Mutex};
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
@@ -35,6 +37,49 @@ struct DocumentHandoff {
 
 #[derive(Default)]
 struct DocumentHandoffState(Mutex<HashMap<String, DocumentHandoff>>);
+
+fn app_data_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path().app_data_dir().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn import_editor_fonts(
+    paths: Vec<String>,
+    app: tauri::AppHandle,
+    fonts: tauri::State<'_, FontStore>,
+) -> Result<Vec<ImportedFontMetadata>, String> {
+    let imported = fonts.import(&app_data_path(&app)?, &paths).map_err(|error| error.to_string())?;
+    let _ = app.emit("editor-fonts-changed", ());
+    Ok(imported)
+}
+
+#[tauri::command]
+fn list_editor_fonts(
+    app: tauri::AppHandle,
+    fonts: tauri::State<'_, FontStore>,
+) -> Result<Vec<ImportedFontMetadata>, String> {
+    fonts.list(&app_data_path(&app)?).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn read_editor_font(
+    font_id: String,
+    app: tauri::AppHandle,
+    fonts: tauri::State<'_, FontStore>,
+) -> Result<Vec<u8>, String> {
+    fonts.read(&app_data_path(&app)?, &font_id).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn delete_editor_font(
+    font_id: String,
+    app: tauri::AppHandle,
+    fonts: tauri::State<'_, FontStore>,
+) -> Result<(), String> {
+    fonts.delete(&app_data_path(&app)?, &font_id).map_err(|error| error.to_string())?;
+    let _ = app.emit("editor-fonts-changed", ());
+    Ok(())
+}
 
 #[tauri::command]
 fn register_document_handoff(
@@ -599,6 +644,7 @@ pub fn run() {
         .manage(AssetService::default())
         .manage(DocumentManager::default())
         .manage(SessionStore)
+        .manage(FontStore)
         .manage(WorkspaceService::default())
         .manage(ExternalOpenState::default())
         .manage(DocumentHandoffState::default())
@@ -717,6 +763,10 @@ pub fn run() {
             register_document_handoff,
             claim_document_handoff,
             cancel_document_handoff,
+            import_editor_fonts,
+            list_editor_fonts,
+            read_editor_font,
+            delete_editor_font,
         ])
         .build(tauri::generate_context!())
         .expect("error while running zphyr");

@@ -6,7 +6,6 @@ import {
   type Extension,
 } from "@codemirror/state";
 import {
-  drawSelection,
   dropCursor,
   EditorView,
   highlightActiveLine,
@@ -121,7 +120,6 @@ export function createEditorState({
         };
       }),
       highlightSpecialChars(),
-      drawSelection(),
       dropCursor(),
       rectangularSelection(),
       lineOnlyTripleClickExtension,

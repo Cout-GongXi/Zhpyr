@@ -122,7 +122,6 @@ export async function openWorkspaceWindow(
     title: "Zphyr",
     width: 1100,
     height: 760,
-    minWidth: 640,
     minHeight: 420,
   });
   await new Promise<void>((resolve, reject) => {

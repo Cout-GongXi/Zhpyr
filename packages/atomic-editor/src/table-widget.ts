@@ -193,8 +193,8 @@ function getCellSource(cell: HTMLElement): HTMLElement | null {
 // ---- inline-mark parsing for cell source --------------------------------
 
 // Cells render a subset of inline markdown — bold, italic, strikethrough,
-// highlight, and links. No code spans (the `|` inside a backtick would silently
-// break row parsing), no lists/blocks (cells are single-line by
+// highlight, links, and code spans. A pipe inside code still has to be escaped
+// as `\|` so it cannot break the GFM row structure. No lists/blocks (cells are single-line by
 // construction), no images (handled by the separate cell-preview strip).
 //
 // The parser is recursive so `**[text](url)**` nests cleanly, but each
@@ -208,6 +208,7 @@ type CellToken =
   | { type: 'em'; delim: '*' | '_'; children: CellToken[] }
   | { type: 'strike'; children: CellToken[] }
   | { type: 'highlight'; children: CellToken[] }
+  | { type: 'code'; delim: string; text: string }
   | { type: 'link'; textChildren: CellToken[]; url: string };
 
 export function parseCellInline(raw: string): CellToken[] {
@@ -252,6 +253,32 @@ function matchCellMarkAt(
   from: number,
 ): { token: CellToken; end: number } | null {
   const rest = raw.slice(from);
+
+  // CommonMark code span: the closer must use the exact same number of
+  // backticks. Longer delimiters therefore allow literal backticks inside.
+  if (raw[from] === '`') {
+    let delimiterLength = 1;
+    while (raw[from + delimiterLength] === '`') delimiterLength += 1;
+    const delim = '`'.repeat(delimiterLength);
+    let cursor = from + delimiterLength;
+    while (cursor < raw.length) {
+      const candidate = raw.indexOf('`', cursor);
+      if (candidate < 0) break;
+      let runLength = 1;
+      while (raw[candidate + runLength] === '`') runLength += 1;
+      if (runLength === delimiterLength) {
+        let text = raw.slice(from + delimiterLength, candidate).replace(/\s+/g, ' ');
+        if (text.startsWith(' ') && text.endsWith(' ') && /[^ ]/.test(text)) {
+          text = text.slice(1, -1);
+        }
+        // GFM requires the pipe to be escaped even inside a code span. The
+        // escape protects the table structure but isn't part of the display.
+        text = text.replace(/\\\|/g, '|');
+        return { token: { type: 'code', delim, text }, end: candidate + runLength };
+      }
+      cursor = candidate + runLength;
+    }
+  }
 
   // Bold with `**` or `__` — greedy on the outside, lazy on the
   // content so we catch the nearest closer.
@@ -354,6 +381,18 @@ function buildCellSourceDom(raw: string): DocumentFragment {
 function renderCellToken(tok: CellToken): Node {
   if (tok.type === 'text') {
     return document.createTextNode(tok.text);
+  }
+
+  if (tok.type === 'code') {
+    const wrap = document.createElement('span');
+    wrap.className = 'cm-atomic-code-wrap';
+    wrap.appendChild(makeCellMark(tok.delim));
+    const inner = document.createElement('span');
+    inner.className = 'cm-atomic-inline-code';
+    inner.textContent = tok.text;
+    wrap.appendChild(inner);
+    wrap.appendChild(makeCellMark(tok.delim));
+    return wrap;
   }
 
   if (tok.type === 'strong') {
@@ -514,6 +553,7 @@ function setCaretCharOffset(container: HTMLElement, offset: number): void {
 }
 
 const MARK_WRAP_CLASSES = [
+  'cm-atomic-code-wrap',
   'cm-atomic-strong-wrap',
   'cm-atomic-em-wrap',
   'cm-atomic-strike-wrap',

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useTemplateRef, watchEffect } from "vue";
+import { computed, onBeforeUnmount, onMounted, useTemplateRef, watchEffect } from "vue";
 import {
   darkTheme,
   NButton,
@@ -27,8 +27,14 @@ import SettingsPanel from "./components/SettingsPanel.vue";
 import UiFeedbackHost from "./components/UiFeedbackHost.vue";
 import AppContextMenu from "./components/AppContextMenu.vue";
 import { useUiStore } from "./stores/ui";
-import { applyDocumentTheme, naiveThemeOverrides } from "./theme";
+import { applyDocumentTheme, naiveThemeOverrides, themeDefinition } from "./theme";
 import { appCommands } from "./commands/registry";
+import {
+  editorFontStack,
+  importedFontAvailable,
+  listenForImportedFontChanges,
+  refreshImportedFonts,
+} from "./editor/fonts";
 
 const ui = useUiStore();
 const editorPane = useTemplateRef<InstanceType<typeof EditorPane>>("editorPane");
@@ -38,27 +44,48 @@ const currentWindow = window.__TAURI_INTERNALS__
 const isMacDesktop = /Mac/i.test(navigator.platform || navigator.userAgent);
 const naiveTheme = computed(() => (ui.colorMode === "dark" ? darkTheme : null));
 const themeOverrides = computed(() => naiveThemeOverrides(ui.themeId));
-const safeFontFallback = '-apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif';
-
-function editorFontStack(value: string): string {
-  if (value === "system" || !value.trim()) return safeFontFallback;
-  const family = value.trim().slice(0, 100).replace(/["\\;\r\n]/g, "");
-  return family ? `"${family}", ${safeFontFallback}` : safeFontFallback;
-}
+let unlistenFonts: (() => void) | undefined;
 
 watchEffect(() => {
   applyDocumentTheme(ui.themeId);
   document.documentElement.dataset.editorFont = ui.fontFamily;
-  const fontStack = editorFontStack(ui.fontFamily);
+  const definition = themeDefinition(ui.themeId);
+  const fontStack = ui.fontFamily === "system"
+    ? definition.typography.bodyFont
+    : editorFontStack(ui.fontFamily);
+  const headingStack = ui.fontFamily === "system"
+    ? definition.typography.headingFont
+    : fontStack;
   document.documentElement.style.setProperty("--editor-font", fontStack);
   document.documentElement.style.setProperty("--atomic-editor-font", fontStack);
-  document.documentElement.style.setProperty("--heading-font", fontStack);
+  document.documentElement.style.setProperty("--heading-font", headingStack);
+  document.documentElement.style.setProperty("--atomic-editor-font-mono", definition.typography.monoFont);
   const fontSize = Number.isFinite(ui.fontSize) ? Math.min(32, Math.max(12, ui.fontSize)) : 17;
   const zoom = Number.isFinite(ui.documentZoom) ? Math.min(200, Math.max(50, ui.documentZoom)) : 100;
   document.documentElement.style.setProperty("--editor-body-size", `${fontSize}px`);
   document.documentElement.style.setProperty("--editor-zoom", String(zoom / 100));
   document.documentElement.style.setProperty("--atomic-editor-body-size", `calc(${fontSize}px * ${zoom / 100})`);
 });
+
+async function reloadImportedFonts(): Promise<void> {
+  await refreshImportedFonts();
+  if (!importedFontAvailable(ui.fontFamily)) {
+    ui.fontFamily = "system";
+    ui.statusText = "所选字体不可用，已切换为系统字体";
+  }
+}
+
+onMounted(async () => {
+  try {
+    await reloadImportedFonts();
+    unlistenFonts = await listenForImportedFontChanges(reloadImportedFonts);
+  } catch (error) {
+    console.error("Failed to initialize imported fonts", error);
+    if (ui.fontFamily.startsWith("imported:")) ui.fontFamily = "system";
+  }
+});
+
+onBeforeUnmount(() => unlistenFonts?.());
 
 function isInteractiveTitlebarTarget(target: EventTarget | null): boolean {
   return target instanceof Element &&

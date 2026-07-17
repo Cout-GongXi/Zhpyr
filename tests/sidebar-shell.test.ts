@@ -58,11 +58,18 @@ describe("phase four sidebar shell", () => {
 
   it("provides an overlay sidebar and visual-only scrollbar activity", () => {
     const app = readSource("src/App.vue");
+    const pane = readSource("src/components/EditorPane.vue");
     const css = readSource("src/styles/app.css");
 
     expect(app).toContain("appCommands.execute('view.toggleSidebar')");
     expect(css).toContain(".editor-pane.is-sidebar-visible .outline-sidebar");
     expect(css).toContain(".sidebar-backdrop");
+    expect(pane).toContain("handleNarrowContentPointerDown");
+    expect(pane).toContain('@pointerdown.capture="handleNarrowContentPointerDown"');
+    expect(pane).toContain('event.target.closest(".outline-sidebar")');
+    expect(pane).toContain("target === editorView.value?.scrollDOM");
+    expect(pane).toContain("editorScrollMeasureFrame = window.requestAnimationFrame");
+    expect(css).toContain(".editor-pane .sidebar-backdrop.n-button");
     expect(css).toContain(".is-scrolling");
     expect(css).toContain("prefers-reduced-motion: reduce");
     const atomicCss = readSource("packages/atomic-editor/src/styles/inline-preview.css");
@@ -80,7 +87,19 @@ describe("phase four sidebar shell", () => {
     expect(sidebar).toContain("emit('selectOutline', (options[0] as OutlineTreeOption).rawItem)");
     expect(sidebar).toContain('<div class="sidebar-brand">Zphyr</div>');
     expect(sidebar).toContain("<NTree");
-    expect(sidebar).toContain(':on-load="loadWorkspaceTreeOption"');
+    expect(sidebar).not.toContain(':on-load="loadWorkspaceTreeOption"');
+    expect(sidebar).not.toContain("expand-on-click");
+    expect(sidebar).toContain("directoryLoadPromises");
+    expect(sidebar).toContain("queuedForceDirectories");
+    expect(sidebar).toContain("pendingExpandDirectories");
+    expect(sidebar).toContain("workspaceGeneration");
+    expect(sidebar).toContain("requestDirectoryExpansion");
+    expect(sidebar).toContain("onClick: (event: MouseEvent)");
+    expect(sidebar).toContain('@update:expanded-keys="handleWorkspaceExpandedKeys"');
+    expect(sidebar).toContain('closest("input, textarea, button, .n-tree-node-switcher")');
+    expect(sidebar).not.toContain("ondblclick");
+    expect(css).toContain("workspace-tree__loading-icon");
+    expect(css).toContain('[data-color-mode="dark"] .workspace-tree__naive-icon');
     expect(sidebar).toContain("virtual-scroll");
     expect(sidebar).toContain("<NDropdown");
     expect(sidebar).toContain("打开文件位置");

@@ -67,7 +67,19 @@ export interface PersistedAppSession {
   drafts: PersistedDraftReference[];
 }
 
-export const APP_SESSION_SCHEMA_VERSION = 3;
+export const APP_SESSION_SCHEMA_VERSION = 4;
+
+const LEGACY_LIGHT_THEME_MAP: Record<string, LightThemeId> = {
+  paper: "paper",
+  "github-light": "github-light",
+  newsprint: "editorial",
+};
+
+const LEGACY_DARK_THEME_MAP: Record<string, DarkThemeId> = {
+  graphite: "github-dark",
+  night: "catppuccin-macchiato",
+  ocean: "midnight-ink",
+};
 
 interface V2UiSettings {
   theme: "light" | "dark";
@@ -129,6 +141,17 @@ export function isPersistedAppSession(value: unknown): value is PersistedAppSess
 export function migratePersistedAppSession(value: unknown): PersistedAppSession | null {
   if (isPersistedAppSession(value)) return value;
   if (!value || typeof value !== "object") return null;
+  const previous = value as Partial<PersistedAppSession> & { ui?: Record<string, unknown> };
+  if (previous.schemaVersion === 3 && hasSessionShape(previous)) {
+    const lightTheme = LEGACY_LIGHT_THEME_MAP[String(previous.ui?.lightTheme ?? "")] ?? "paper";
+    const darkTheme = LEGACY_DARK_THEME_MAP[String(previous.ui?.darkTheme ?? "")] ?? "catppuccin-macchiato";
+    const migrated = {
+      ...previous,
+      schemaVersion: APP_SESSION_SCHEMA_VERSION,
+      ui: { ...previous.ui, lightTheme, darkTheme },
+    };
+    return isPersistedAppSession(migrated) ? migrated : null;
+  }
   const legacy = value as Partial<LegacySession>;
   if (!hasSessionShape(legacy) || (legacy.schemaVersion !== 1 && legacy.schemaVersion !== 2)) return null;
   const legacyUi = legacy.ui as V1UiSettings | V2UiSettings;
@@ -145,7 +168,7 @@ export function migratePersistedAppSession(value: unknown): PersistedAppSession 
     ui: {
       colorMode,
       lightTheme: "paper",
-      darkTheme: "night",
+      darkTheme: "catppuccin-macchiato",
       fontFamily: typeof legacyUi.fontFamily === "string" ? legacyUi.fontFamily : "system",
       fontSize: 17,
       documentZoom: 100,

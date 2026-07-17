@@ -26,4 +26,14 @@ describe("native titlebar interactions", () => {
     expect(capability.permissions).toContain("core:window:allow-start-dragging");
     expect(capability.permissions).toContain("core:window:allow-toggle-maximize");
   });
+
+  it("does not impose a minimum width on any desktop editor window", () => {
+    const config = readSource("src-tauri/tauri.conf.json");
+    const editorPane = readSource("src/components/EditorPane.vue");
+    const workspace = readSource("src/workspace/tauri-workspace.ts");
+
+    expect(config).not.toContain('"minWidth"');
+    expect(editorPane).not.toContain("minWidth:");
+    expect(workspace).not.toContain("minWidth:");
+  });
 });
