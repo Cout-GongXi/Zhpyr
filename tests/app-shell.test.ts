@@ -157,7 +157,8 @@ describe("phase three application shell", () => {
     expect(pane).toContain("editorScrollRecoveryTimer = window.setTimeout");
     expect(pane).toContain("document.elementFromPoint");
     expect(pane).toContain("view.viewport.to < view.state.doc.length");
-    expect(pane).toContain("if (missingTop || missingBottom) view.requestMeasure()");
+    expect(pane).toContain('target.dispatchEvent(new Event("scroll"))');
+    expect(pane).toContain("event.isTrusted");
     expect(pane).not.toContain("editorScrollMeasureFrame");
   });
 

@@ -232,7 +232,7 @@ function handleScrollActivity(event: Event): void {
   // every frame can turn a fast wheel gesture into a long main-thread task on
   // slower WebViews. After scrolling settles, only recover when the rendered
   // viewport genuinely leaves an unpainted strip inside the scroller.
-  if (target === editorView.value?.scrollDOM) {
+  if (event.isTrusted && target === editorView.value?.scrollDOM) {
     if (editorScrollRecoveryTimer) window.clearTimeout(editorScrollRecoveryTimer);
     editorScrollRecoveryTimer = window.setTimeout(() => {
       editorScrollRecoveryTimer = 0;
@@ -248,7 +248,7 @@ function handleScrollActivity(event: Event): void {
       const missingTop = view.viewport.from > 0 && !renderedAt(scrollerRect.top + 2);
       const missingBottom = view.viewport.to < view.state.doc.length
         && !renderedAt(scrollerRect.bottom - 2);
-      if (missingTop || missingBottom) view.requestMeasure();
+      if (missingTop || missingBottom) target.dispatchEvent(new Event("scroll"));
     }, 80);
   }
   target.classList.add("is-scrolling");

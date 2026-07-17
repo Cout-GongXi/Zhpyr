@@ -69,7 +69,7 @@ describe("phase four sidebar shell", () => {
     expect(pane).toContain('event.target.closest(".outline-sidebar")');
     expect(pane).toContain("target === editorView.value?.scrollDOM");
     expect(pane).toContain("editorScrollRecoveryTimer = window.setTimeout");
-    expect(pane).toContain("if (missingTop || missingBottom) view.requestMeasure()");
+    expect(pane).toContain('target.dispatchEvent(new Event("scroll"))');
     expect(css).toContain(".editor-pane .sidebar-backdrop.n-button");
     expect(css).toContain(".is-scrolling");
     expect(css).toContain("prefers-reduced-motion: reduce");
