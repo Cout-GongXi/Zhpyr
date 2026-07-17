@@ -54,8 +54,12 @@ const props = defineProps<{
 const ui = useUiStore();
 const activeView = ref<"files" | "outline">("files");
 const treeChildren = shallowRef<Record<string, WorkspaceNode[]>>({});
-const loadingDirectories = new Set<string>();
+const loadingDirectories = shallowRef<ReadonlySet<string>>(new Set());
+const directoryLoadPromises = new Map<string, Promise<boolean>>();
+const queuedForceDirectories = new Set<string>();
+const pendingExpandDirectories = new Set<string>();
 const pendingRefreshDirectories = new Set<string>();
+let workspaceGeneration = 0;
 let unlistenWorkspace: UnlistenWorkspace | undefined;
 let refreshTimer = 0;
 let registeredWorkspaceRoot: string | null = null;
@@ -128,6 +132,11 @@ async function selectWorkspace(): Promise<void> {
     ui.workspaceRoot = root.path;
     ui.selectedTreePath = null;
     ui.expandedDirectories = [];
+    workspaceGeneration += 1;
+    directoryLoadPromises.clear();
+    queuedForceDirectories.clear();
+    pendingExpandDirectories.clear();
+    loadingDirectories.value = new Set();
     treeChildren.value = {};
     await loadDirectory(root.path, true);
     ui.statusText = `工作目录 · ${root.name}`;
@@ -138,34 +147,96 @@ async function selectWorkspace(): Promise<void> {
 }
 
 async function loadDirectory(path: string, force = false): Promise<void> {
-  if ((!force && treeChildren.value[path]) || loadingDirectories.has(path)) return;
-  loadingDirectories.add(path);
-  try {
-    treeChildren.value = { ...treeChildren.value, [path]: await listWorkspaceDirectory(path) };
-  } catch (error) {
-    console.error("Failed to list workspace directory", error);
-    ui.statusText = "目录读取失败";
-  } finally { loadingDirectories.delete(path); }
+  if (!force && treeChildren.value[path]) return;
+  const generation = workspaceGeneration;
+  const existing = directoryLoadPromises.get(path);
+  if (existing) {
+    if (force) queuedForceDirectories.add(path);
+    await existing;
+    if (force && queuedForceDirectories.delete(path) && generation === workspaceGeneration) {
+      await loadDirectory(path, true);
+    }
+    return;
+  }
+  const nextLoading = new Set(loadingDirectories.value);
+  nextLoading.add(path);
+  loadingDirectories.value = nextLoading;
+  const request = listWorkspaceDirectory(path).then((children) => {
+    if (generation !== workspaceGeneration) return false;
+    treeChildren.value = { ...treeChildren.value, [path]: children };
+    return true;
+  }).catch((error) => {
+    if (generation === workspaceGeneration) {
+      console.error("Failed to list workspace directory", error);
+      ui.statusText = "目录读取失败，再次点击可重试";
+    }
+    return false;
+  }).finally(() => {
+    if (directoryLoadPromises.get(path) === request) {
+      directoryLoadPromises.delete(path);
+      const currentLoading = new Set(loadingDirectories.value);
+      currentLoading.delete(path);
+      loadingDirectories.value = currentLoading;
+    }
+  });
+  directoryLoadPromises.set(path, request);
+  await request;
 }
 
-function updateExpanded(keys: Array<string | number>): void {
-  ui.expandedDirectories = keys.map(String);
+function collapseDirectory(path: string): void {
+  pendingExpandDirectories.delete(path);
+  ui.expandedDirectories = ui.expandedDirectories.filter((entry) => entry !== path);
 }
 
-async function loadWorkspaceTreeOption(option: TreeOption): Promise<void> {
-  const node = (option as WorkspaceTreeOption).rawNode;
-  if (node?.isDirectory) await loadDirectory(node.path);
+async function requestDirectoryExpansion(path: string): Promise<void> {
+  if (ui.expandedDirectories.includes(path) || pendingExpandDirectories.has(path)) {
+    collapseDirectory(path);
+    return;
+  }
+  pendingExpandDirectories.add(path);
+  if (!treeChildren.value[path]) await loadDirectory(path);
+  if (!pendingExpandDirectories.has(path)) return;
+  pendingExpandDirectories.delete(path);
+  if (!treeChildren.value[path]) return;
+  if (!ui.expandedDirectories.includes(path)) {
+    ui.expandedDirectories = [...ui.expandedDirectories, path];
+  }
+}
+
+async function ensureDirectoryExpanded(path: string): Promise<void> {
+  if (ui.expandedDirectories.includes(path) || pendingExpandDirectories.has(path)) return;
+  pendingExpandDirectories.add(path);
+  if (!treeChildren.value[path]) await loadDirectory(path);
+  if (!pendingExpandDirectories.has(path)) return;
+  pendingExpandDirectories.delete(path);
+  if (treeChildren.value[path] && !ui.expandedDirectories.includes(path)) {
+    ui.expandedDirectories = [...ui.expandedDirectories, path];
+  }
 }
 
 function activateNode(node: WorkspaceNode): void {
   ui.selectedTreePath = node.path;
-  if (node.isDirectory) {
-    const expanded = ui.expandedDirectories.includes(node.path);
-    updateExpanded(expanded
-      ? ui.expandedDirectories.filter((path) => path !== node.path)
-      : [...ui.expandedDirectories, node.path]);
-  } else if (node.isMarkdown) emit("openMarkdown", node.path);
+  if (node.isDirectory) return;
+  if (node.isMarkdown) emit("openMarkdown", node.path);
   else void openWorkspaceEntryDefault(node.path);
+}
+
+async function reloadWorkspaceTree(): Promise<void> {
+  if (!ui.workspaceRoot) return;
+  const expanded = [...ui.expandedDirectories]
+    .sort((left, right) => left.split(/[\\/]/).length - right.split(/[\\/]/).length);
+  workspaceGeneration += 1;
+  directoryLoadPromises.clear();
+  queuedForceDirectories.clear();
+  pendingExpandDirectories.clear();
+  loadingDirectories.value = new Set();
+  treeChildren.value = {};
+  ui.expandedDirectories = [];
+  await loadDirectory(ui.workspaceRoot, true);
+  for (const path of expanded) {
+    await loadDirectory(path, true);
+    if (treeChildren.value[path]) ui.expandedDirectories = [...ui.expandedDirectories, path];
+  }
 }
 
 async function createEntry(parent: string, directory: boolean): Promise<void> {
@@ -240,14 +311,19 @@ async function runRootAction(key: string | number): Promise<void> {
   if (key === "new-file") await createEntry(ui.workspaceRoot, false);
   else if (key === "new-directory") await createEntry(ui.workspaceRoot, true);
   else if (key === "reload") {
-    treeChildren.value = {};
-    await loadDirectory(ui.workspaceRoot, true);
+    await reloadWorkspaceTree();
   }
 }
 
 function workspaceNodeProps({ option }: { option: TreeOption }): Record<string, unknown> {
   const node = (option as WorkspaceTreeOption).rawNode;
   return {
+    onClick: (event: MouseEvent) => {
+      if (!node.isDirectory) return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, button, .n-tree-node-switcher")) return;
+      ui.selectedTreePath = node.path;
+      void requestDirectoryExpansion(node.path);
+    },
     onContextmenu: (event: MouseEvent) => {
       if (event.target instanceof Element && event.target.closest("input, textarea")) return;
       event.preventDefault();
@@ -258,7 +334,6 @@ function workspaceNodeProps({ option }: { option: TreeOption }): Record<string, 
       menuY.value = event.clientY;
       menuVisible.value = true;
     },
-    ondblclick: () => activateNode(node),
     draggable: true,
     ondragstart: (event: DragEvent) => {
       draggingNode.value = node;
@@ -272,8 +347,7 @@ function workspaceNodeProps({ option }: { option: TreeOption }): Record<string, 
       if (node.isDirectory && !ui.expandedDirectories.includes(node.path) && !hoverExpandTimer) {
         hoverExpandTimer = window.setTimeout(() => {
           hoverExpandTimer = 0;
-          updateExpanded([...ui.expandedDirectories, node.path]);
-          void loadDirectory(node.path);
+          void ensureDirectoryExpanded(node.path);
         }, 600);
       }
     },
@@ -329,12 +403,30 @@ function renderWorkspaceLabel({ option }: { option: TreeOption }) {
 
 function renderWorkspacePrefix({ option }: { option: TreeOption }) {
   const node = (option as WorkspaceTreeOption).rawNode;
+  if (node.isDirectory && loadingDirectories.value.has(node.path)) {
+    return h("span", { class: "workspace-tree__loading-icon", "aria-label": "正在读取目录" });
+  }
   return h("img", { class: "workspace-tree__naive-icon", src: node.isDirectory ? (ui.expandedDirectories.includes(node.path) ? folderOpenIcon : folderClosedIcon) : markdownFileIcon, alt: "" });
 }
 
 function handleWorkspaceSelection(keys: Array<string | number>, options: Array<TreeOption | null>): void {
   const option = options[0] as WorkspaceTreeOption | undefined;
   if (option) activateNode(option.rawNode);
+}
+
+function handleWorkspaceExpandedKeys(keys: Array<string | number>): void {
+  const requested = new Set(keys.map(String));
+  const current = new Set(ui.expandedDirectories);
+
+  // The tree switcher owns the arrow hit target, while Zphyr owns loading and
+  // expansion state. Route arrow clicks through the same state machine as
+  // folder-label clicks instead of accepting an optimistic expansion.
+  for (const path of current) {
+    if (!requested.has(path)) collapseDirectory(path);
+  }
+  for (const path of requested) {
+    if (!current.has(path)) void requestDirectoryExpansion(path);
+  }
 }
 
 function handleWorkspaceEvent(event: WorkspaceTreeEvent): void {
@@ -369,12 +461,17 @@ onMounted(async () => {
 });
 
 watch(() => ui.workspaceRoot, async (root, previousRoot) => {
-  if (!root) { registeredWorkspaceRoot = null; treeChildren.value = {}; ui.expandedDirectories = []; return; }
+  if (!root) { registeredWorkspaceRoot = null; workspaceGeneration += 1; directoryLoadPromises.clear(); queuedForceDirectories.clear(); pendingExpandDirectories.clear(); loadingDirectories.value = new Set(); treeChildren.value = {}; ui.expandedDirectories = []; return; }
   if (root === previousRoot) return;
   try {
     const restored = root === registeredWorkspaceRoot ? { path: root } : await setWorkspaceRoot(root);
     registeredWorkspaceRoot = restored.path;
     if (restored.path !== ui.workspaceRoot) ui.workspaceRoot = restored.path;
+    workspaceGeneration += 1;
+    directoryLoadPromises.clear();
+    queuedForceDirectories.clear();
+    pendingExpandDirectories.clear();
+    loadingDirectories.value = new Set();
     treeChildren.value = {};
     ui.expandedDirectories = [];
     await loadDirectory(restored.path, true);
@@ -412,12 +509,11 @@ onBeforeUnmount(() => { unlistenWorkspace?.(); if (refreshTimer) window.clearTim
             :data="workspaceTreeData"
             :expanded-keys="ui.expandedDirectories"
             :selected-keys="ui.selectedTreePath ? [ui.selectedTreePath] : []"
-            :on-load="loadWorkspaceTreeOption"
             :node-props="workspaceNodeProps"
             :render-prefix="renderWorkspacePrefix"
             :render-label="renderWorkspaceLabel"
-            @update:expanded-keys="updateExpanded"
             @update:selected-keys="handleWorkspaceSelection"
+            @update:expanded-keys="handleWorkspaceExpandedKeys"
           />
         </section>
       </NTabPane>

@@ -56,6 +56,20 @@ import { replaceImageWithAsset } from './image-assets';
 // aspect ratio on mount, so there's no grow-after-mount event.
 const dimensionCache = new Map<string, { w: number; h: number }>();
 
+function applyIntrinsicScale(
+  img: HTMLImageElement,
+  width: number,
+  height: number,
+  scale: number,
+): void {
+  const factor = Math.max(0.01, scale / 100);
+  img.width = Math.max(1, Math.round(width * factor));
+  img.height = Math.max(1, Math.round(height * factor));
+  // `zoom` is kept only as a pre-decode fallback. Once intrinsic dimensions
+  // are known, explicit dimensions work consistently in Chromium and WKWebView.
+  img.style.zoom = '1';
+}
+
 class ImageWidget extends WidgetType {
   constructor(
     readonly src: string,
@@ -82,6 +96,8 @@ class ImageWidget extends WidgetType {
     const img = document.createElement('img');
     img.alt = this.alt;
     img.loading = 'lazy';
+    // Preserve the requested size before async metadata arrives. Local images
+    // replace this non-standard fallback with scaled intrinsic dimensions.
     img.style.zoom = String(this.scale / 100);
     // Set intrinsic dims from the cache so the widget reserves the
     // right box before the image decodes — prevents the remount +
@@ -93,8 +109,7 @@ class ImageWidget extends WidgetType {
     const cacheKey = this.resolvedSrc || this.src;
     const cached = dimensionCache.get(cacheKey);
     if (cached) {
-      img.width = cached.w;
-      img.height = cached.h;
+      applyIntrinsicScale(img, cached.w, cached.h, this.scale);
     } else {
       img.addEventListener('load', () => {
         if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -102,6 +117,8 @@ class ImageWidget extends WidgetType {
             w: img.naturalWidth,
             h: img.naturalHeight,
           });
+          applyIntrinsicScale(img, img.naturalWidth, img.naturalHeight, this.scale);
+          view.requestMeasure();
         }
       });
     }
@@ -114,9 +131,8 @@ class ImageWidget extends WidgetType {
         .then((loaded) => {
           if (!wrap.isConnected) return;
           if (loaded.width && loaded.height) {
-            img.width = loaded.width;
-            img.height = loaded.height;
             dimensionCache.set(cacheKey, { w: loaded.width, h: loaded.height });
+            applyIntrinsicScale(img, loaded.width, loaded.height, this.scale);
           }
           img.src = loaded.url;
           wrap.classList.remove('cm-atomic-image-loading');

@@ -272,7 +272,7 @@ describe("DocumentSessionManager with Atomic EditorState", () => {
     expect(migrated?.ui).toMatchObject({
       colorMode: "light",
       lightTheme: "paper",
-      darkTheme: "night",
+      darkTheme: "catppuccin-macchiato",
       fontSize: 17,
       documentZoom: 100,
       startupBehavior: "last-workspace-files",
@@ -282,5 +282,36 @@ describe("DocumentSessionManager with Atomic EditorState", () => {
     expect(isPersistedAppSession(migrated)).toBe(true);
     expect(migratePersistedAppSession({ ...legacy, schemaVersion: 999 })).toBeNull();
     expect(isPersistedAppSession({ ...migrated, ui: { ...migrated?.ui, lightTheme: "invalid" } })).toBe(false);
+  });
+
+  it("migrates schema v3 theme ids to the six-theme registry", () => {
+    const previous = {
+      schemaVersion: 3,
+      workspace: null,
+      tabs: [],
+      tabOrder: [],
+      activeTabId: null,
+      drafts: [],
+      ui: {
+        colorMode: "dark",
+        lightTheme: "newsprint",
+        darkTheme: "ocean",
+        fontFamily: "system",
+        fontSize: 17,
+        documentZoom: 100,
+        enableModWheelZoom: false,
+        defaultEditorMode: "wysiwyg",
+        sidebarVisible: true,
+        showSidebarOnStartup: true,
+        startupBehavior: "last-workspace-files",
+        startupDirectory: null,
+        autoSaveOnTabSwitch: false,
+        autoSaveOnWindowBlur: false,
+      },
+    };
+    const migrated = migratePersistedAppSession(previous);
+    expect(migrated?.ui.lightTheme).toBe("editorial");
+    expect(migrated?.ui.darkTheme).toBe("midnight-ink");
+    expect(isPersistedAppSession(migrated)).toBe(true);
   });
 });

@@ -3,7 +3,7 @@ import { defaultKeymap, historyKeymap, indentWithTab } from "@codemirror/command
 import { markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown";
 import { indentOnInput } from "@codemirror/language";
 import { type Extension } from "@codemirror/state";
-import { EditorView, keymap, lineNumbers, highlightActiveLineGutter } from "@codemirror/view";
+import { drawSelection, EditorView, keymap, lineNumbers, highlightActiveLineGutter } from "@codemirror/view";
 import { atomicMarkdownSyntax } from "./atomic-theme";
 import { autoCloseCodeFence, extendEmphasisPair, startAsteriskList } from "./edit-helpers";
 import { highlightMarkdown } from "./highlight";
@@ -56,6 +56,7 @@ export function atomicEditorModeExtension(mode: AtomicEditorMode, platform: Atom
   if (mode === "source") {
     return [
       EditorView.editorAttributes.of({ class: "cm-atomic-source" }),
+      drawSelection(),
       lineNumbers(),
       highlightActiveLineGutter(),
       sourceTheme,
@@ -66,7 +67,7 @@ export function atomicEditorModeExtension(mode: AtomicEditorMode, platform: Atom
     tables({ onLinkClick: platform.openExternal }),
     imageBlocks(),
     footnotePreview(),
-    richPreview(),
+    richPreview(platform),
     codeBlockEditing(),
     inlinePreview({ onLinkClick: platform.openExternal }),
   ];
@@ -75,6 +76,9 @@ export function atomicEditorModeExtension(mode: AtomicEditorMode, platform: Atom
 export function atomicEditorExtensions({ mode, platform: overrides = {} }: AtomicEditorConfig): Extension {
   const platform: AtomicPlatformServices = { ...defaultAtomicPlatformServices, ...overrides };
   return [
+    // Platform services must be available before state fields create their
+    // initial widgets. HTML/image fields resolve local assets during create.
+    atomicPlatformServicesFacet.of(platform),
     indentOnInput(),
     closeBrackets(),
     startAsteriskList,
@@ -97,7 +101,6 @@ export function atomicEditorExtensions({ mode, platform: overrides = {} }: Atomi
       indentWithTab,
       ...defaultKeymap,
     ]),
-    atomicPlatformServicesFacet.of(platform),
     atomicEditorModeExtension(mode, platform),
   ];
 }

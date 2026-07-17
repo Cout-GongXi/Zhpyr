@@ -81,7 +81,9 @@ fence 的第一个 info token，并保留后续 suffix；候选只是输入辅�
 头部 Decoration 只扫描 `visibleRanges`，语法色由 Atomic highlight tags 消费当前
 `ThemeDefinition` 的 CSS token；Mermaid 围栏由 rich preview 独占。围栏正文背景直接使用
 主题文档背景，四周边框由同一主题前景/背景 token 混合生成；首尾正文行承担可测量的
-等行距 padding 和底部圆角。只有 opening/closing 相邻、尚无正文行的围栏属于 pending
+等行距 padding 和底部圆角。所见即所得模式使用浏览器文字级选区，正文、代码和隐藏围栏
+都不会绘制跨行矩形空白；源码模式才启用 CodeMirror `drawSelection()`，保留矩形/多选区能力。
+只有 opening/closing 相邻、尚无正文行的围栏属于 pending
 状态：WYSIWYG 保留其原始 Markdown，允许直接输入 info token；在 opening 行末按 Enter
 会通过 CodeMirror transaction 插入唯一空正文行，此后才挂载头部并隐藏围栏。渲染后正文
 第一行行首的 Backspace 由 Atomic 高优先级 keymap 拦截，语言 token 只能通过头部输入框
@@ -94,10 +96,18 @@ Naive UI 组件。根 Provider 统一注入中文 locale、明暗基底和主题
 Tauri 系统文件对话框/应用菜单以及 Atomic Widget 内部的最小 DOM 控件不属于这一层；尤其
 不会为每张表格或代码块创建 Vue 子应用。
 
-六套主题注册在 `src/theme.ts`，同一 `ThemeDefinition` 同时生成编辑器 CSS Variables 和
-Naive UI overrides。浅色与深色主题选择分别保存，标题栏只切换 color mode。字体、字号和
-文档缩放通过 CSS Variables 应用于编辑内容；主题、字体、缩放、侧栏或表格尺寸变化后执行
-受控 `requestMeasure()`。主题扩展规则见 `docs/theme-authoring.md`。
+Paper、GitHub Light、Editorial、GitHub Dark、Catppuccin Macchiato 与 Midnight Ink 注册在
+`src/theme.ts`。同一 `ThemeDefinition` 同时生成应用/编辑器 CSS Variables、Atomic Widget
+语义变量与 Naive UI overrides，并包含正文/标题字体栈、H1–H6、行高、阅读宽度、段落节奏、
+引用风格和代码排版。浅色与深色主题选择分别保存，标题栏只切换 color mode。会话 schema v4
+将旧六主题 id 映射到新注册表。用户指定或导入字体优先于主题字体；选择“系统默认”时才使用
+主题推荐的中英文回退栈。主题、字体、缩放、侧栏或表格尺寸变化后执行受控
+`requestMeasure()`。主题扩展规则见 `docs/theme-authoring.md`。
+
+默认字体选项都是操作系统字体栈。导入字体由 Rust 校验独立 TTF/OTF 结构和 64MiB 上限，
+按内容哈希原子复制到应用数据 `fonts/` 并保存非二进制 metadata；前端通过 `FontFace`
+注册，设置值只保存 `imported:<fontId>`。字体加载完成后重新测量 CodeMirror，并同步作用于
+源码、WYSIWYG、标题、表格和 HTML Shadow DOM。删除当前字体或加载失败时先回退系统字体。
 
 ## 图片
 
@@ -137,8 +147,8 @@ KaTeX 与 Mermaid JavaScript 只在对应 Widget 挂载时动态载入。快速�
 
 - KaTeX 使用 `trust: false`、`throwOnError: false`、有限 `maxExpand`/`maxSize`；
 - Mermaid 使用 `securityLevel: "strict"`，串行应用全局配置，并在 Shadow DOM 内显示 SVG；
-- HTML 先经过 DOMPurify HTML profile，禁用脚本、样式、iframe、object、表单、交互控件和媒体标签，移除危险属性、data attribute、`srcset` 与不安全 URL；
-- HTML 在 Shadow DOM 内显示，外部链接只交给 `AtomicPlatformServices.openExternal`，不允许 WebView 默认导航；
+- HTML 先经过 DOMPurify HTML profile，禁用脚本、样式表、iframe、object、表单、交互控件和媒体标签，移除危险属性、data attribute、`srcset` 与不安全 URL；内联样式只保留文字、间距、边框、颜色和受限尺寸，并拒绝 URL、表达式、定位、动画及 CSS 变量；
+- HTML 在无卡片外框的 Shadow DOM 自然文档流内显示；相对图片通过当前 `AtomicDocumentContext` 和安全资产读取服务解析，外部链接只交给 `AtomicPlatformServices.openExternal`，不允许 WebView 默认导航；
 - 单独的安全 `<img style="zoom:…">` 仍由 Atomic 图片模块负责，避免 HTML 与图片 Widget 重叠。
 
 ## 源码模式与多标签
@@ -151,9 +161,10 @@ transaction，并以当前主 selection 产生 `EditorView.scrollIntoView` effec
 
 全应用复用一个 `EditorView`。每个标签持有自己的不可变 `EditorState`、
 DocumentSync 和文档位置锚点，切换时使用 `setState`。document-context Facet
-阻止过期异步回调污染另一个标签。会话 schema v3 一次性迁移旧 `typora`、明暗主题、
-`restoreLastSession` 和默认目录设置，并原样保留标签、位置和 dirty draft。运行时不再读取
-旧字段。四种启动行为只决定恢复哪些已有 metadata；Pinia 和持久化元数据都不保存正文。
+阻止过期异步回调污染另一个标签。会话 schema v4 兼容迁移 v1/v2 的 `typora`、明暗模式、
+`restoreLastSession` 和默认目录设置，并把 v3 的旧主题 id 映射到当前六主题注册表；所有迁移
+都原样保留标签、位置和 dirty draft。运行时不再读取旧字段。四种启动行为只决定恢复哪些
+已有 metadata；Pinia 和持久化元数据都不保存正文。
 
 顶部文档标签使用 Naive UI Tabs，但宽度由标题栏实际可用空间计算：每个标签限制在
 88–172px，数量增加时等宽收缩，超出最小宽度后交回 Tabs 的滚动导航。标题文本自身
@@ -164,10 +175,17 @@ traffic-light 区域；Windows 不增加该偏移。
 “全部保存”先完成所有目标的保存，再开始释放任何 session，避免保存失败造成部分关闭。
 最后一个标签关闭后共享 EditorView 切换到空白只读 EditorState，旧文档不可继续编辑。
 
+工作区文件夹不使用 `NTree.on-load` 或双击切换。名称单击与 Naive UI 箭头的 expanded-key 意图
+都汇入同一受控状态机；Vue 维护 expanded key、节点级 loading、每路径一个共享 Promise 和
+本次加载后的展开意图，加载期间再次单击只取消意图。工作区切换、
+刷新和文件系统事件递增 generation，迟到结果不能覆盖新树；拖拽悬停展开复用同一入口。
+
 标题栏、标签、翻页控制和快捷按钮统一为 28px。标签拖出窗口时，源窗口先 flush 当前
 revision，在 Rust 侧登记只包含文档身份和标签元数据的一次性 handoff；目标窗口复用同一
 DocumentManager Rope 流创建新的 EditorState，确认完成后源窗口才分离旧 session。该流程
 不会在 Pinia 或 Vue 中保存第二份 Markdown 正文。
+桌面窗口不设置最小宽度。视口小于 760px 时侧边栏切换为覆盖层，编辑容器捕获侧栏外的
+指针操作并立即收起侧栏，使极窄窗口仍可快速回到文档内容。
 
 自动保存通过单一 Promise 队列串行执行。已有路径且无外部冲突时，先 flush revision 再由
 Rust Rope 原子保存；保存期间若文档继续变化，只把已确认版本视为较早版本并保留 dirty。
@@ -188,7 +206,8 @@ history、不标 dirty，也不回传 Rust。
 - 滚动无反向锚点、正文丢失或跨标签异步污染。
 
 `npm run benchmark:atomic` 在真实 Chromium 中生成 1/10/20MiB fixture，执行加载、
-双向滚动、主题/宽度变化和输入采样。
+双向滚动、主题/宽度变化和输入采样。WebView 滚动事件按动画帧合并一次 `requestMeasure()`，
+使 CodeMirror 高度图和虚拟视口在快速滚动中同步，不在正文区域暴露未绘制空白。
 
 ## 当前功能边界
 

@@ -81,6 +81,7 @@ import {
 import { requestAppInput } from "../ui/input-dialog";
 import { chooseUi, confirmUi, messageUi } from "../ui/feedback";
 import { listenForNativeDrops } from "../editor/atomic-platform";
+import { onEditorFontsReady } from "../editor/fonts";
 import {
   cancelDocumentHandoff,
   claimDocumentHandoff,
@@ -108,9 +109,11 @@ let unlistenExternalChanges: Unlisten | undefined;
 let unlistenExternalOpen: Unlisten | undefined;
 let unlistenNativeCommands: Unlisten | undefined;
 let unlistenImageDrops: Unlisten | undefined;
+let disposeFontReady: (() => void) | undefined;
 const commandDisposers: Array<() => void> = [];
 const ui = useUiStore();
 const scrollActivityTimers = new Map<HTMLElement, number>();
+let editorScrollMeasureFrame = 0;
 let resizePointerId: number | undefined;
 let resizeStartX = 0;
 let resizeStartWidth = 0;
@@ -120,6 +123,13 @@ let sessionPersistenceTimer = 0;
 let sessionPersistenceQueue: Promise<unknown> = Promise.resolve();
 let autoSaveQueue: Promise<unknown> = Promise.resolve();
 let isShuttingDown = false;
+const NARROW_SIDEBAR_QUERY = "(max-width: 760px)";
+
+function handleNarrowContentPointerDown(event: PointerEvent): void {
+  if (!ui.sidebarVisible || !window.matchMedia?.(NARROW_SIDEBAR_QUERY).matches) return;
+  if (event.target instanceof Element && event.target.closest(".outline-sidebar")) return;
+  ui.closeSidebar();
+}
 
 watch(
   () => ui.themeId,
@@ -218,6 +228,15 @@ function queueSessionPersistence(): Promise<unknown> {
 function handleScrollActivity(event: Event): void {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return;
+  // A WebView scroll can move before CodeMirror's virtual viewport catches up,
+  // briefly exposing an unpainted strip. Coalesce one measure per frame so the
+  // height map and rendered viewport stay synchronized during fast scrolling.
+  if (target === editorView.value?.scrollDOM && !editorScrollMeasureFrame) {
+    editorScrollMeasureFrame = window.requestAnimationFrame(() => {
+      editorScrollMeasureFrame = 0;
+      editorView.value?.requestMeasure();
+    });
+  }
   target.classList.add("is-scrolling");
   const existing = scrollActivityTimers.get(target);
   if (existing !== undefined) window.clearTimeout(existing);
@@ -755,7 +774,6 @@ async function detachTab(tab: DocumentTab, screenX: number, screenY: number): Pr
       title: tab.title,
       width: 1100,
       height: 760,
-      minWidth: 680,
       minHeight: 480,
       x: Math.max(0, Math.round(screenX - 120)),
       y: Math.max(0, Math.round(screenY - 14)),
@@ -1246,6 +1264,7 @@ onMounted(async () => {
   window.addEventListener("keydown", handleGlobalShortcut);
   window.addEventListener("blur", handleWindowBlur);
   window.addEventListener("zphyr-asset-error", handleAssetError);
+  disposeFontReady = onEditorFontsReady(requestEditorLayoutMeasure);
   unlistenExternalChanges = await listenForExternalDocumentChanges(handleExternalChange);
   unlistenExternalOpen = await listenForExternalOpenRequests((paths) => void takeExternalOpenPaths()
     .then((pending) => openMarkdownPaths(pending.length ? pending : paths)));
@@ -1279,6 +1298,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", handleGlobalShortcut);
   window.removeEventListener("blur", handleWindowBlur);
   window.removeEventListener("zphyr-asset-error", handleAssetError);
+  disposeFontReady?.();
+  disposeFontReady = undefined;
   unlistenExternalChanges?.();
   unlistenExternalChanges = undefined;
   unlistenExternalOpen?.();
@@ -1302,6 +1323,8 @@ onBeforeUnmount(() => {
   delete window.__ZPHYR_SCROLL_TEST__;
   delete window.__ZPHYR_TRANSACTION_AUDIT__;
   if (resizeFrame) window.cancelAnimationFrame(resizeFrame);
+  if (editorScrollMeasureFrame) window.cancelAnimationFrame(editorScrollMeasureFrame);
+  editorScrollMeasureFrame = 0;
   for (const timer of scrollActivityTimers.values()) window.clearTimeout(timer);
   scrollActivityTimers.clear();
 });
@@ -1326,6 +1349,7 @@ defineExpose({
     :class="{ 'is-sidebar-visible': ui.sidebarVisible }"
     :style="{ '--sidebar-width': `${ui.sidebarWidth}px` }"
     @scroll.capture="handleScrollActivity"
+    @pointerdown.capture="handleNarrowContentPointerDown"
     @wheel="handleDocumentWheel"
   >
     <SidebarPanel

@@ -4,6 +4,28 @@ All notable changes to Zphyr are documented here. The project follows Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Added validated, hash-deduplicated TTF/OTF editor-font imports with persistent app-data storage, multi-window registration, deletion, and system-font fallback.
+- Added CommonMark inline-code spans inside Atomic table cells.
+- Added six purpose-built reading and writing themes: Paper, GitHub Light, Editorial, GitHub Dark, Catppuccin Macchiato, and Midnight Ink.
+
+### Changed
+
+- Safe HTML blocks now render in the natural document flow, preserve a restricted inline-style subset, and resolve relative images through the current Markdown asset context.
+- Workspace folders now use one controlled single-click load/expand/collapse path with shared in-flight requests, retryable failures, refresh generations, and drag-hover reuse.
+- Font and size controls use compact fixed dimensions and imported fonts apply consistently to source, WYSIWYG, tables, headings, and HTML Shadow DOM content.
+- Narrow-window sidebar overlays close when the editor content is clicked, and editor windows no longer impose a minimum width.
+- Themes now define application/editor/sidebar/overlay hierarchy, four text levels, links and interaction states, H1–H6 rhythm, prose measure, line height, quote/table/code presentation, and Chinese/English font fallbacks. Session schema v4 migrates the previous theme ids without losing documents or settings.
+- Workspace folder labels and switcher arrows now share the same controlled expansion state machine, with higher-contrast tree icons in dark themes.
+
+### Fixed
+
+- WYSIWYG selections now follow actual glyphs across prose and fenced code without painting line-end, paragraph, newline, or hidden-fence rectangles; source mode keeps CodeMirror multi-selection rendering.
+- Scaled local images now apply explicit intrinsic dimensions after metadata loading, avoiding WKWebView-specific CSS zoom failures.
+- Repeated folder clicks no longer race Naive UI loading callbacks or leave a folder loading without expanding.
+- The caret line no longer receives a full-width highlight, and frame-coalesced editor measurement prevents transient blank strips during fast virtualized scrolling.
+
 ## [1.0.0] - 2026-07-17
 
 Zphyr 的首个正式版本。当前修订版完成 Atomic Editor 干净迁移、Naive UI 桌面外壳、跨平台文件与会话能力、完整桌面交互、六套主题、表格/代码/图片/数学公式/Mermaid/HTML 所见即所得体验，以及 10–20MiB Markdown 的大文档性能路径。

@@ -15,7 +15,7 @@ describe("phase three application shell", () => {
 
     ui.toggleTheme();
     expect(ui.colorMode).toBe("dark");
-    expect(ui.themeId).toBe("night");
+    expect(ui.themeId).toBe("catppuccin-macchiato");
     ui.toggleTheme();
     expect(ui.colorMode).toBe("light");
     expect(ui.themeId).toBe("paper");
@@ -129,6 +129,26 @@ describe("phase three application shell", () => {
 
     expect(templates).not.toMatch(/<(button|input|select|textarea|form)(?:\s|>)/i);
     expect(vueSources.join("\n")).not.toMatch(/window\.(confirm|alert|prompt)\s*\(/);
+  });
+
+  it("supports compact system and imported editor font controls", () => {
+    const settings = readSource("src/components/SettingsPanel.vue");
+    const fonts = readSource("src/editor/fonts.ts");
+    const css = readSource("src/styles/app.css");
+
+    expect(settings).toContain("chooseAndImportEditorFonts");
+    expect(settings).toContain("deleteImportedEditorFont");
+    expect(settings).toContain("导入字体");
+    expect(settings).toContain('label-placement="left"');
+    expect(settings).toContain('label-width="148"');
+    expect(settings).not.toContain("quaternary");
+    expect(fonts).toContain('{ label: "系统默认", value: "system" }');
+    expect(fonts).toContain("new FontFace");
+    expect(fonts).toContain("imported:");
+    expect(css.match(/\.settings-font-select\s*\{([^}]*)\}/s)?.[1]).toContain("width: 240px");
+    expect(css.match(/\.settings-font-size\s*\{([^}]*)\}/s)?.[1]).toContain("width: 120px");
+    expect(css).toContain(".settings-form .n-form-item-label");
+    expect(css).toContain("justify-content: flex-start");
   });
 
   it("keeps optional code grammars outside the initial CodeMirror chunk", () => {

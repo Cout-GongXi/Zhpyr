@@ -23,8 +23,11 @@ import type { SyntaxNode } from "@lezer/common";
 import { atomicCompositionEnded } from "./composition";
 import {
   atomicColorSchemeFacet,
+  atomicDocumentContextFacet,
   atomicPlatformServicesFacet,
   type AtomicColorScheme,
+  type AtomicDocumentContext,
+  type AtomicPlatformServices,
 } from "./platform";
 import { treeGrowthEffect, treeProgressPlugin } from "./tree-progress";
 
@@ -313,19 +316,26 @@ class MermaidWidget extends WidgetType {
 }
 
 class HtmlWidget extends WidgetType {
+  private cancelled = false;
+
   constructor(
     readonly source: string,
     readonly sourceFrom: number,
-    readonly openExternal: (url: string) => void,
+    readonly context: AtomicDocumentContext,
+    readonly platform: AtomicPlatformServices,
   ) {
     super();
   }
 
   eq(other: HtmlWidget): boolean {
-    return this.source === other.source && this.sourceFrom === other.sourceFrom;
+    return this.source === other.source && this.sourceFrom === other.sourceFrom &&
+      this.context.documentId === other.context.documentId &&
+      this.context.documentPath === other.context.documentPath;
   }
 
   toDOM(view: EditorView): HTMLElement {
+    this.cancelled = false;
+    const platform = view.state.facet(atomicPlatformServicesFacet);
     const container = document.createElement("div");
     container.className = "cm-atomic-html";
     container.addEventListener("mousedown", (event) => {
@@ -342,11 +352,19 @@ class HtmlWidget extends WidgetType {
     const style = document.createElement("style");
     style.textContent = [
       ":host{all:initial;display:block;contain:content;color:var(--atomic-editor-fg)}",
-      ".root{display:flow-root;color:inherit;font:16px/1.65 var(--atomic-editor-font,ui-serif,serif)}",
+      ".root{display:flow-root;color:inherit;font-family:var(--atomic-editor-font,ui-serif,serif);font-size:var(--atomic-editor-body-size,1rem);line-height:var(--atomic-editor-body-leading,1.7)}",
       ".root *{max-width:100%;box-sizing:border-box}",
-      "a{color:var(--atomic-editor-link);text-decoration:underline;cursor:pointer}",
-      "pre,code{color:inherit;background:var(--atomic-editor-code-bg)}",
-      "table{border-collapse:collapse}th,td{padding:.3em .55em;border:1px solid var(--atomic-editor-border)}",
+      "h1,h2,h3,h4,h5,h6{margin-block-end:.35em;color:var(--heading-color,var(--atomic-editor-fg));font-family:var(--heading-font,var(--atomic-editor-font));font-weight:var(--heading-weight,700);line-height:1.28}",
+      "h1{margin-block-start:var(--heading-h1-before,.45em);font-size:var(--heading-h1-size,1.8em);border-bottom:var(--heading-divider-width,0) solid var(--atomic-editor-border)}",
+      "h2{margin-block-start:var(--heading-h2-before,.38em);font-size:var(--heading-h2-size,1.5em);border-bottom:var(--heading-divider-width,0) solid var(--atomic-editor-border)}",
+      "h3{margin-block-start:var(--heading-h3-before,.3em);font-size:var(--heading-h3-size,1.25em)}",
+      "h4{font-size:var(--heading-h4-size,1.1em)}h5{font-size:var(--heading-h5-size,1em)}h6{font-size:var(--heading-h6-size,.92em);color:var(--atomic-editor-fg-muted)}",
+      "p{margin-block:0 var(--atomic-editor-paragraph-spacing,.75em)}ul,ol{margin-block:0 var(--atomic-editor-list-spacing,.3em);padding-inline-start:1.65em}",
+      "a{color:var(--atomic-editor-link);text-decoration:underline;text-underline-offset:.14em;cursor:pointer}",
+      "blockquote{margin-inline:0;padding:.25em .8em;border-left:3px solid var(--atomic-editor-accent);color:var(--atomic-editor-fg-muted);background:var(--atomic-editor-quote-bg);font-style:var(--atomic-editor-quote-font-style,italic)}",
+      "code{padding:.08em .32em;border-radius:.3em;color:var(--code-text,var(--atomic-editor-fg));background:var(--atomic-editor-code-bg);font-family:var(--atomic-editor-font-mono,ui-monospace,monospace)}",
+      "pre{overflow:auto;padding:.75em;border:1px solid var(--atomic-editor-border);border-radius:.5em;color:var(--code-text,var(--atomic-editor-fg));background:var(--atomic-editor-code-bg)}pre code{padding:0;border:0;background:transparent}",
+      "table{width:100%;border-collapse:collapse}th,td{padding:.35em .6em;border:1px solid var(--atomic-editor-border);text-align:left}th{background:var(--table-header-bg,var(--atomic-editor-code-bg))}tbody tr:nth-child(even){background:var(--table-stripe-bg,transparent)}",
       "img{max-width:100%;height:auto}",
     ].join("");
     const root = document.createElement("div");
@@ -360,12 +378,33 @@ class HtmlWidget extends WidgetType {
       event.preventDefault();
       event.stopPropagation();
       const href = anchor.getAttribute("href") ?? "";
-      if (/^(?:https?|mailto|tel):/i.test(href)) this.openExternal(href);
+      if (/^(?:https?|mailto|tel):/i.test(href)) platform.openExternal(href);
     });
     for (const media of root.querySelectorAll("img")) {
       const settle = () => view.requestMeasure();
       media.addEventListener("load", settle, { once: true });
       media.addEventListener("error", settle, { once: true });
+      const source = media.getAttribute("src") ?? "";
+      if (source && !/^(?:https?:|data:|blob:)/i.test(source)) {
+        media.removeAttribute("src");
+        const resolved = platform.resolveImage(source, this.context);
+        if (resolved) {
+          media.src = resolved;
+          continue;
+        }
+        if (!platform.loadImage) continue;
+        void platform.loadImage(source, this.context).then((loaded) => {
+          if (this.cancelled || !container.isConnected) return;
+          if (!media.hasAttribute("width") && loaded.width) media.width = loaded.width;
+          if (!media.hasAttribute("height") && loaded.height) media.height = loaded.height;
+          media.src = loaded.url;
+          view.requestMeasure();
+        }).catch(() => {
+          if (this.cancelled || !container.isConnected) return;
+          media.classList.add("is-error");
+          view.requestMeasure();
+        });
+      }
     }
     shadow.append(style, root);
     queueMicrotask(() => {
@@ -382,6 +421,37 @@ class HtmlWidget extends WidgetType {
   ignoreEvent(event: Event): boolean {
     return event.type === "mousedown" || event.type === "click";
   }
+
+  destroy(): void {
+    this.cancelled = true;
+  }
+}
+
+const SAFE_STYLE_PROPERTIES = new Set([
+  "background-color", "border", "border-color", "border-radius", "border-style",
+  "border-width", "color", "font-family", "font-size", "font-style", "font-weight",
+  "height", "line-height", "margin", "margin-block", "margin-block-end",
+  "margin-block-start", "margin-bottom", "margin-inline", "margin-inline-end",
+  "margin-inline-start", "margin-left", "margin-right", "margin-top", "max-height",
+  "max-width", "min-height", "min-width", "padding", "padding-block",
+  "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline",
+  "padding-inline-end", "padding-inline-start", "padding-left", "padding-right",
+  "padding-top", "text-align", "text-decoration", "vertical-align", "white-space",
+  "width",
+]);
+
+function sanitizeInlineStyles(root: DocumentFragment): void {
+  for (const element of root.querySelectorAll<HTMLElement>("[style]")) {
+    const declarations = Array.from(element.style);
+    for (const property of declarations) {
+      const value = element.style.getPropertyValue(property);
+      if (
+        !SAFE_STYLE_PROPERTIES.has(property) || value.length > 160 ||
+        /(?:url\s*\(|expression\s*\(|javascript:|@import|var\s*\()/i.test(value)
+      ) element.style.removeProperty(property);
+    }
+    if (!element.style.length) element.removeAttribute("style");
+  }
 }
 
 export function sanitizeHtmlBlock(source: string): string {
@@ -392,14 +462,15 @@ export function sanitizeHtmlBlock(source: string): string {
       "button", "textarea", "select", "option", "link", "meta", "video", "audio",
       "source", "track",
     ],
-    FORBID_ATTR: ["srcdoc", "srcset", "style", "autofocus", "autoplay"],
+    FORBID_ATTR: ["srcdoc", "srcset", "autofocus", "autoplay"],
     ALLOW_DATA_ATTR: false,
     RETURN_TRUSTED_TYPE: false,
     ALLOWED_URI_REGEXP:
-      /^(?:(?:https?|mailto|tel):|(?:data:image\/(?:png|gif|jpeg|jpg|webp|avif);base64,)|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
+      /^(?:(?:https?|mailto|tel):[^\s]*|(?:data:image\/(?:png|gif|jpeg|jpg|webp|avif);base64,[a-z0-9+/=\s]*)|[^:\s]+)$/i,
   });
   const template = document.createElement("template");
   template.innerHTML = clean;
+  sanitizeInlineStyles(template.content);
   for (const image of template.content.querySelectorAll<HTMLImageElement>("img[src]")) {
     const sourceUrl = image.getAttribute("src") ?? "";
     if (/^data:image\//i.test(sourceUrl) && sourceUrl.length > 8 * 1024 * 1024) {
@@ -422,14 +493,15 @@ const richFocusHandlers = EditorView.domEventHandlers({
   },
 });
 
-const richBlocksField = StateField.define<RichBlockState>({
+function createRichBlocksField(platform: AtomicPlatformServices): StateField<RichBlockState> {
+  return StateField.define<RichBlockState>({
   create(state) {
     const target = Math.min(state.doc.length, 64 * 1024);
     const tree = ensureSyntaxTree(state, target, 12) ?? syntaxTree(state);
     const blocks = collectRichBlocks(state, tree, 0, tree.length);
     return {
       blocks,
-      decorations: richBlockDecorations(state, blocks, false),
+      decorations: richBlockDecorations(state, blocks, false, platform),
       parsedThrough: tree.length,
       focused: false,
     };
@@ -460,22 +532,26 @@ const richBlocksField = StateField.define<RichBlockState>({
     const selectionChanged = !transaction.startState.selection.eq(transaction.state.selection);
     const themeChanged = transaction.startState.facet(atomicColorSchemeFacet) !==
       transaction.state.facet(atomicColorSchemeFacet);
+    const contextChanged = transaction.startState.facet(atomicDocumentContextFacet) !==
+      transaction.state.facet(atomicDocumentContextFacet);
     const focusChanged = focused !== value.focused;
     if (
-      blocks === value.blocks && !selectionChanged && !themeChanged && !focusChanged &&
+      blocks === value.blocks && !selectionChanged && !themeChanged && !contextChanged && !focusChanged &&
       !transaction.effects.some((effect) => effect.is(atomicCompositionEnded))
     ) return value;
     return {
       blocks,
       parsedThrough,
       focused,
-      decorations: richBlockDecorations(transaction.state, blocks, focused),
+      decorations: richBlockDecorations(transaction.state, blocks, focused, platform),
     };
   },
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
-});
+  });
+}
 
-const richFocusSynchronizer = ViewPlugin.fromClass(class {
+function createRichFocusSynchronizer(richBlocksField: StateField<RichBlockState>): Extension {
+  return ViewPlugin.fromClass(class {
   constructor(view: EditorView) {
     queueMicrotask(() => {
       try {
@@ -488,7 +564,8 @@ const richFocusSynchronizer = ViewPlugin.fromClass(class {
       }
     });
   }
-});
+  });
+}
 
 function updateRichBlocks(value: RichBlockState, transaction: Transaction): {
   blocks: readonly RichBlock[];
@@ -565,10 +642,11 @@ function richBlockDecorations(
   state: EditorState,
   blocks: readonly RichBlock[],
   focused: boolean,
+  platform: AtomicPlatformServices,
 ): DecorationSet {
   const ranges: Range<Decoration>[] = [];
   const theme = state.facet(atomicColorSchemeFacet);
-  const platform = state.facet(atomicPlatformServicesFacet);
+  const context = state.facet(atomicDocumentContextFacet);
   for (const block of blocks) {
     const active = focused && state.selection.ranges.some((range) =>
       range.from <= block.to && range.to >= block.from
@@ -597,7 +675,7 @@ function richBlockDecorations(
             theme,
             state.doc.length <= RICH_AUTO_RENDER_DOCUMENT_LIMIT,
           )
-        : new HtmlWidget(block.source, block.from, platform.openExternal);
+        : new HtmlWidget(block.source, block.from, context, platform);
     ranges.push(Decoration.replace({ widget, block: true }).range(block.from, block.to));
   }
   return Decoration.set(ranges, true);
@@ -764,11 +842,12 @@ function mergeBlocks(blocks: RichBlock[]): RichBlock[] {
   });
 }
 
-export function richPreview(): Extension {
+export function richPreview(platform: AtomicPlatformServices): Extension {
+  const richBlocksField = createRichBlocksField(platform);
   return [
     richBlocksField,
     richFocusHandlers,
-    richFocusSynchronizer,
+    createRichFocusSynchronizer(richBlocksField),
     inlineMathPreview,
     treeProgressPlugin,
   ];
