@@ -276,6 +276,8 @@ describe("DocumentSessionManager with Atomic EditorState", () => {
       fontSize: 17,
       documentZoom: 100,
       startupBehavior: "last-workspace-files",
+      sidebarView: "files",
+      recentFiles: [],
     });
     expect(migrated?.tabs).toEqual(legacy.tabs);
     expect(migrated?.drafts).toEqual(legacy.drafts);

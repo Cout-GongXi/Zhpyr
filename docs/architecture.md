@@ -99,7 +99,7 @@ Tauri 系统文件对话框/应用菜单以及 Atomic Widget 内部的最小 DOM
 Paper、GitHub Light、Editorial、GitHub Dark、Catppuccin Macchiato 与 Midnight Ink 注册在
 `src/theme.ts`。同一 `ThemeDefinition` 同时生成应用/编辑器 CSS Variables、Atomic Widget
 语义变量与 Naive UI overrides，并包含正文/标题字体栈、H1–H6、行高、阅读宽度、段落节奏、
-引用风格和代码排版。浅色与深色主题选择分别保存，标题栏只切换 color mode。会话 schema v4
+引用风格和代码排版。浅色与深色主题选择分别保存，标题栏只切换 color mode。会话 schema v5
 将旧六主题 id 映射到新注册表。用户指定或导入字体优先于主题字体；选择“系统默认”时才使用
 主题推荐的中英文回退栈。主题、字体、缩放、侧栏或表格尺寸变化后执行受控
 `requestMeasure()`。主题扩展规则见 `docs/theme-authoring.md`。
@@ -127,7 +127,7 @@ Widget 保持一致。
 
 ## 大纲与脚注
 
-Atomic 文档索引同时识别 ATX/Setext 标题、脚注引用和脚注定义，并排除围栏代码与缩进代码中的伪标题/伪脚注。每个标签的索引跟随其不可变 `EditorState`，切换标签时共享 `EditorView` 会发布目标标签快照。侧栏的“文件/大纲”切换只是 Atomic API 的 UI 消费者；点击标题通过 Atomic 导航命令修改 selection 并滚动。
+Atomic 文档索引同时识别 ATX/Setext 标题、脚注引用和脚注定义，并排除围栏代码与缩进代码中的伪标题/伪脚注。每个标签的索引跟随其不可变 `EditorState`，切换标签时共享 `EditorView` 会发布目标标签快照。侧栏的“文件/大纲/搜索”切换只是 Atomic API 的 UI 消费者；点击标题或搜索结果通过 CodeMirror selection 和滚动 effect 定位。搜索结果从活动 `EditorState.doc` 即时派生，只保存范围、行号和短预览，不复制完整正文。
 
 WYSIWYG 模式把非活动的 `[^label]` 和 `[^label]:` 替换为 Atomic Widget。引用点击跳到定义，定义点击返回原位置；缺失定义与重复定义显示错误状态。光标进入语法范围时恢复原始 Markdown，以便直接编辑。源码模式不安装这些 Decoration，但复用同一索引和正文。
 
@@ -161,10 +161,12 @@ transaction，并以当前主 selection 产生 `EditorView.scrollIntoView` effec
 
 全应用复用一个 `EditorView`。每个标签持有自己的不可变 `EditorState`、
 DocumentSync 和文档位置锚点，切换时使用 `setState`。document-context Facet
-阻止过期异步回调污染另一个标签。会话 schema v4 兼容迁移 v1/v2 的 `typora`、明暗模式、
+阻止过期异步回调污染另一个标签。会话 schema v5 兼容迁移 v1/v2 的 `typora`、明暗模式、
 `restoreLastSession` 和默认目录设置，并把 v3 的旧主题 id 映射到当前六主题注册表；所有迁移
 都原样保留标签、位置和 dirty draft。运行时不再读取旧字段。四种启动行为只决定恢复哪些
 已有 metadata；Pinia 和持久化元数据都不保存正文。
+
+原生菜单和全局快捷键共享 `AppCommandId` 注册表。行内格式、标题、列表、引用、表格、公式和代码块命令只向活动 `EditorView` dispatch 单个 transaction，因此共用 history、dirty 标记和 Rope revision。前端把可用性、选区、history、侧栏、主题及最近文件组成轻量菜单状态；Rust 为当前聚焦窗口重建系统菜单并仅向该窗口发送菜单事件，避免多窗口同时执行命令。
 
 顶部文档标签使用 Naive UI Tabs，但宽度由标题栏实际可用空间计算：每个标签限制在
 88–172px，数量增加时等宽收缩，超出最小宽度后交回 Tabs 的滚动导航。标题文本自身

@@ -34,6 +34,8 @@ export { atomicEditorTheme, atomicMarkdownSyntax } from "./atomic-theme";
 export { autoCloseCodeFence, extendEmphasisPair, startAsteriskList } from "./edit-helpers";
 export { readOnlyExtension, readOnlyFacet } from "./read-only";
 export { atomicCompositionGuard, atomicCompositionEnded } from "./composition";
+export { markdownClipboard } from "./markdown-clipboard";
+export { clipboardHtmlToMarkdown } from "./html-to-markdown";
 export { splitRowCells, serializeTable, parseCellInline } from "./table-widget";
 export {
   atomicDocumentIndex,

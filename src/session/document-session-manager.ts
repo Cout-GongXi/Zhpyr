@@ -44,6 +44,7 @@ export type CloseResult = "closed" | "needs-confirmation" | "cancelled" | "not-f
 export interface DocumentSessionManagerOptions {
   onTabsChange?: (tabs: readonly DocumentTab[], activeTabId: string | null) => void;
   onDocumentContentChange?: (session: DocumentSession) => void;
+  onEditorUpdate?: (update: ViewUpdate) => void;
   onOutlineChange?: (snapshot: AtomicOutlineSnapshot) => void;
   onSave?: (session: DocumentSession) => Promise<boolean>;
   onCloseDocument?: (documentId: string) => Promise<void>;
@@ -88,6 +89,7 @@ export class DocumentSessionManager {
       editorMode: options.deferPreview ? "source" : options.editorMode,
       onOutlineChange: this.options.onOutlineChange,
       onDocumentChange: (update) => this.handleDocumentChange(tab.id, update),
+      onEditorUpdate: this.options.onEditorUpdate,
     });
 
     this.sessions.set(tab.id, session);

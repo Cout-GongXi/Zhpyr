@@ -129,6 +129,13 @@ function handleTitlebarDoubleClick(event: MouseEvent): void {
             :class="{ 'is-sidebar-visible': ui.sidebarVisible, 'is-macos': isMacDesktop }"
             :style="{ '--sidebar-width': `${ui.sidebarWidth}px` }"
           >
+            <div
+              v-if="ui.sidebarVisible"
+              class="app-brand"
+              data-tauri-drag-region
+              @mousedown="handleTitlebarMouseDown"
+              @dblclick="handleTitlebarDoubleClick"
+            >Zphyr</div>
             <header
               class="titlebar"
               data-tauri-drag-region

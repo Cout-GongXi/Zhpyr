@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Cout-GongXi/Zhpyr/releases/latest">下载 v1.0.0</a>
+  <a href="https://github.com/Cout-GongXi/Zhpyr/releases/latest">下载 v1.1.0</a>
   ·
   <a href="docs/architecture.md">架构说明</a>
   ·
@@ -23,11 +23,13 @@ Zphyr 是面向 macOS 与 Windows 的现代 Markdown 编辑器。它以 Markdown
 - **Markdown 原生**：Markdown 始终是唯一可编辑数据源，预览、表格、图片和代码块都由当前 transaction 派生。
 - **Atomic 所见即所得**：标题、强调、链接、列表、任务框、引用、脚注、表格、图片、数学公式、Mermaid 和自然文档流的安全 HTML 块在编辑面中直接呈现。
 - **源码/所见即所得无缝切换**：复用同一个编辑器状态、选择区与历史记录，切换后准确定位当前光标。
-- **大文件支持**：Rust Rope、UTF-16 增量同步、视口级 Decoration、渐进语法树与懒挂载 Widget 面向 10–20MiB Markdown，并在快速滚动时逐帧校准虚拟视口。
+- **大文件支持**：Rust Rope、UTF-16 增量同步、视口级 Decoration、渐进语法树与懒挂载 Widget 面向 10–20MiB Markdown，并在检测到未渲染缺口时轻量同步虚拟视口。
 - **表格编辑**：固定宽度自动换行、列对齐、10×10 尺寸选择器、键盘导航、删除与完整撤销/重做。
 - **现代代码块**：直接输入围栏语言并按 Enter 渲染，支持 140+ 按需加载语言、语言补全、主题化语法高亮和一键复制。
 - **图片资产工作流**：文件选择、拖放与剪贴板导入，支持居中预览、缩放以及 `assets/` 管理。
-- **工作区与多标签**：文件树名称或箭头均可稳定展开/收起目录，并支持大纲、独立标签历史、关闭右侧/全部标签、冲突检测、dirty 草稿和会话恢复。
+- **Markdown 剪贴板**：复制与粘贴保留标题、列表、链接、强调和代码等原始 Markdown 语法；外部应用只提供 HTML 时也会转换回 Markdown，而不是退化为可见纯文本。
+- **原生菜单与快捷键**：macOS 系统菜单栏提供文件、编辑、段落、格式、显示和六主题菜单；Windows 使用对应 Ctrl/Alt 快捷键，Markdown 格式操作共享同一 transaction 命令层。
+- **工作区与多标签**：文件树名称或箭头均可稳定展开/收起目录，并支持大纲、当前文档搜索、最近文件、快速打开、独立标签历史、关闭右侧/全部标签、冲突检测、dirty 草稿和会话恢复。
 - **窄窗口适配**：窗口宽度不设下限；侧边栏以覆盖层显示时，点击编辑内容即可收起。
 - **桌面文件集成**：可从 Finder/Explorer 使用 Zphyr 打开 Markdown、将 `.md` 拖入当前窗口，并把标签无损移到独立编辑窗口。
 - **主题与外观**：Paper、GitHub Light、Editorial、GitHub Dark、Catppuccin Macchiato 与 Midnight Ink 六套阅读/写作主题，同时定义界面层级、正文排版、代码语义和交互状态；支持系统字体栈、TTF/OTF 导入、字号与独立文档缩放。
@@ -43,7 +45,7 @@ Zphyr 是面向 macOS 与 Windows 的现代 Markdown 编辑器。它以 Markdown
 | macOS   | `.dmg`                | Intel（x86_64）          |
 | Windows | `-setup.exe` / `.msi` | x86_64                   |
 
-v1.0.0 安装包由 GitHub Actions 从本仓库的 `v1.0.0` 标签构建，当前没有商业代码签名证书：
+v1.1.0 安装包由 GitHub Actions 从本仓库的 `v1.1.0` 标签构建，当前没有商业代码签名证书：
 
 - macOS 首次启动时，可能需要右键 Zphyr 选择“打开”，或在“系统设置 → 隐私与安全性”中允许启动。
 - Windows 可能显示 Microsoft Defender SmartScreen 提示，请确认安装包来自本仓库的正式 Release。

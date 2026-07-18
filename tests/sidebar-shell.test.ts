@@ -84,9 +84,20 @@ describe("phase four sidebar shell", () => {
 
     expect(sidebar).toContain("文件");
     expect(sidebar).toContain("大纲");
+    expect(sidebar).toContain("sidebar-view-header");
+    expect(sidebar).toContain("SearchOutline");
+    expect(sidebar).toContain("FolderOpenOutline");
+    expect(sidebar).toContain("ui.sidebarView === 'outline' ? 'files' : 'outline'");
+    expect(sidebar).toContain('ui.showSidebarView("files")');
+    expect(sidebar).toContain("v-if=\"ui.sidebarView === 'files'\"");
+    expect(sidebar).toContain("v-else-if=\"ui.sidebarView === 'outline'\"");
+    expect(sidebar).not.toContain("v-show=\"ui.sidebarView");
+    expect(sidebar).toContain("props.searchResults");
+    expect(sidebar).toContain("emit('stepSearch', -1)");
     expect(sidebar).toContain("props.outlineItems");
     expect(sidebar).toContain("emit('selectOutline', (options[0] as OutlineTreeOption).rawItem)");
-    expect(sidebar).toContain('<div class="sidebar-brand">Zphyr</div>');
+    expect(sidebar).not.toContain('class="sidebar-brand"');
+    expect(readSource("src/App.vue")).toContain('class="app-brand"');
     expect(sidebar).toContain("<NTree");
     expect(sidebar).not.toContain(':on-load="loadWorkspaceTreeOption"');
     expect(sidebar).not.toContain("expand-on-click");
@@ -113,5 +124,26 @@ describe("phase four sidebar shell", () => {
     expect(sidebar).toContain("新建 Markdown 文档");
     expect(css).toContain("grid-row: 1 / -1");
     expect(css).toContain("left: var(--sidebar-width, 240px)");
+    expect(css).toContain(".outline-sidebar:hover .sidebar-view-action.n-button");
+    expect(css).toContain(".app-shell.is-macos .app-brand { left: 78px; }");
+  });
+
+  it("captures application shortcuts before CodeMirror key bindings", () => {
+    const pane = readSource("src/components/EditorPane.vue");
+    expect(pane).toContain('window.addEventListener("keydown", handleGlobalShortcut, true)');
+    expect(pane).toContain('window.removeEventListener("keydown", handleGlobalShortcut, true)');
+  });
+
+  it("opens a controlled sidebar view without storing document text", () => {
+    const ui = useUiStore();
+    ui.closeSidebar();
+    ui.showSidebarView("search");
+    expect(ui.sidebarVisible).toBe(true);
+    expect(ui.sidebarView).toBe("search");
+    ui.rememberRecentFile("/notes/one.md");
+    ui.rememberRecentFile("/notes/two.md");
+    ui.rememberRecentFile("/notes/one.md");
+    expect(ui.recentFiles).toEqual(["/notes/one.md", "/notes/two.md"]);
+    expect("document" in ui).toBe(false);
   });
 });

@@ -49,6 +49,7 @@ export interface CreateEditorStateOptions {
   platformServices?: Partial<AtomicPlatformServices>;
   onOutlineChange?: (snapshot: AtomicOutlineSnapshot) => void;
   onDocumentChange?: (update: ViewUpdate) => void;
+  onEditorUpdate?: (update: ViewUpdate) => void;
 }
 
 export interface CreateEditorOptions extends CreateEditorStateOptions {
@@ -101,6 +102,7 @@ export function createEditorState({
   platformServices = zphyrAtomicPlatformServices,
   onOutlineChange,
   onDocumentChange,
+  onEditorUpdate,
 }: CreateEditorStateOptions): EditorState {
   const state = EditorState.create({
     doc: document,
@@ -140,6 +142,7 @@ export function createEditorState({
       ),
       onOutlineChange ? atomicOutlineObserver(onOutlineChange) : [],
       EditorView.updateListener.of((update) => {
+        onEditorUpdate?.(update);
         if (import.meta.env.DEV && window.__ZPHYR_TRANSACTION_AUDIT__) {
           window.__ZPHYR_TRANSACTION_AUDIT__.transactions += update.transactions.filter(
             (transaction) => transaction.docChanged,

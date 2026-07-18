@@ -49,7 +49,77 @@ function mount(
   return view;
 }
 
+function dispatchClipboard(
+  view: ReturnType<typeof createEditor>,
+  type: "copy" | "paste",
+  initial: Record<string, string> = {},
+  target: HTMLElement = view.contentDOM,
+) {
+  const values = new Map(Object.entries(initial));
+  const clipboardData = {
+    files: [] as File[],
+    get types() { return Array.from(values.keys()); },
+    getData(mime: string) { return values.get(mime) ?? ""; },
+    setData(mime: string, value: string) { values.set(mime, value); },
+  };
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", { value: clipboardData });
+  target.dispatchEvent(event);
+  return { event, values };
+}
+
 describe("Zphyr Atomic editor contracts", () => {
+  it("copies raw Markdown MIME and prefers it over plain text when pasting", () => {
+    const source = "Before **bold** and [link](https://example.com) after";
+    const selected = "**bold** and [link](https://example.com)";
+    const updates: ViewUpdate[] = [];
+    const view = mount(source, { onDocumentChange: (update) => updates.push(update) });
+    const from = source.indexOf(selected);
+    view.dispatch({ selection: { anchor: from, head: from + selected.length } });
+
+    const copied = dispatchClipboard(view, "copy");
+    expect(copied.event.defaultPrevented).toBe(true);
+    expect(copied.values.get("text/plain")).toBe(selected);
+    expect(copied.values.get("text/markdown")).toBe(selected);
+    expect(copied.values.get("text/x-markdown")).toBe(selected);
+
+    view.dispatch({ selection: { anchor: 0, head: 6 } });
+    const pasted = dispatchClipboard(view, "paste", {
+      "text/plain": "plain fallback",
+      "text/markdown": "## Markdown heading\n\n- one\n- two",
+    });
+    expect(pasted.event.defaultPrevented).toBe(true);
+    expect(view.state.doc.toString()).toBe(
+      "## Markdown heading\n\n- one\n- two **bold** and [link](https://example.com) after",
+    );
+    expect(updates).toHaveLength(1);
+    expect(updates[0].transactions).toHaveLength(1);
+    expect(updates[0].transactions[0].annotation(atomicTransactionOrigin)).toBe("user");
+
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    dispatchClipboard(view, "paste", { "text/x-markdown": "\n\n`compatible`" });
+    expect(view.state.doc.toString()).toMatch(/\n\n`compatible`$/);
+  });
+
+  it("does not reinterpret ordinary plain text as a Markdown MIME payload", () => {
+    const view = mount("unchanged");
+    dispatchClipboard(view, "paste", { "text/plain": "plain text" });
+
+    expect(view.state.doc.toString()).toBe("plain textunchanged");
+  });
+
+  it("converts semantic clipboard HTML to Markdown when no Markdown MIME is exposed", () => {
+    const view = mount("replace me");
+    view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+    const pasted = dispatchClipboard(view, "paste", {
+      "text/plain": "Heading\nBold and link",
+      "text/html": '<h2>Heading</h2><p><strong>Bold</strong> and <a href="https://example.com">link</a></p><ul><li>one</li><li>two</li></ul>',
+    });
+
+    expect(pasted.event.defaultPrevented).toBe(true);
+    expect(view.state.doc.toString()).toBe("## Heading\n\n**Bold** and [link](https://example.com)\n\n- one\n- two");
+  });
+
   it("renders math, Mermaid, and sanitized HTML inside Atomic without changing Markdown", async () => {
     const source = [
       "Inline math $E = mc^2$ remains Markdown.",
@@ -293,6 +363,30 @@ describe("Zphyr Atomic editor contracts", () => {
     expect(codeWrap.classList.contains("active")).toBe(true);
     expect(cells[0]?.textContent).toBe("`npm run build`");
     expect(view.state.doc.toString()).toBe(source);
+  });
+
+  it("prefers Markdown MIME when pasting into a table cell", () => {
+    const view = mount("| Value |\n| --- |\n| old |");
+    const cell = view.dom.querySelector<HTMLElement>(
+      "tbody .cm-atomic-table-cell-source",
+    )!;
+    cell.focus();
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    dispatchClipboard(view, "paste", {
+      "text/plain": "plain fallback",
+      "text/markdown": "**bold** and `code`",
+    }, cell);
+
+    expect(view.state.doc.toString()).toContain("| **bold** and `code` |");
+    const updatedCell = view.dom.querySelector<HTMLElement>(
+      "tbody .cm-atomic-table-cell-source",
+    )!;
+    expect(updatedCell.querySelector(".cm-atomic-strong")?.textContent).toBe("bold");
+    expect(updatedCell.querySelector(".cm-atomic-inline-code")?.textContent).toBe("code");
   });
 
   it("resizes the table with a confirmed 10 by 10 accessible grid", async () => {

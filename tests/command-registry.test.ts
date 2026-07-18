@@ -19,14 +19,26 @@ describe("CommandRegistry", () => {
 
   it("maps platform shortcuts without handling IME input", () => {
     expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true })))
-      .toBe("file.save");
+      .toEqual({ id: "file.save" });
     expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "S", ctrlKey: true, shiftKey: true })))
-      .toBe("file.saveAs");
+      .toEqual({ id: "file.saveAs" });
     expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "/", metaKey: true })))
-      .toBe("view.toggleSourceMode");
+      .toEqual({ id: "view.toggleSourceMode" });
     expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "I", ctrlKey: true, shiftKey: true })))
-      .toBe("edit.insertImage");
+      .toEqual({ id: "edit.insertImage" });
     expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "n", metaKey: true, isComposing: true })))
       .toBeNull();
+    expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "3", metaKey: true })))
+      .toEqual({ id: "paragraph.heading", argument: "3" });
+    expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, altKey: true })))
+      .toEqual({ id: "paragraph.quote" });
+    expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true })))
+      .toEqual({ id: "view.search" });
+    expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "1", metaKey: true, ctrlKey: true })))
+      .toEqual({ id: "view.outline" });
+    expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "-", ctrlKey: true })))
+      .toEqual({ id: "paragraph.demote" });
+    expect(commandFromKeyboardEvent(new KeyboardEvent("keydown", { key: "-", altKey: true })))
+      .toEqual({ id: "format.comment" });
   });
 });

@@ -17,6 +17,7 @@ export type StartupBehavior =
   | "new-file"
   | "last-workspace-files"
   | "last-file";
+export type SidebarView = "files" | "outline" | "search";
 
 const SIDEBAR_WIDTH_STORAGE_KEY = "zzyphyr.sidebarWidth";
 const SETTINGS_SIZE_STORAGE_KEY = "zzyphyr.settingsSize";
@@ -76,12 +77,14 @@ export const useUiStore = defineStore("ui", () => {
   );
   const editorMode = ref<EditorMode>("wysiwyg");
   const sidebarVisible = ref(initiallyShowSidebar());
+  const sidebarView = ref<SidebarView>("files");
   const sidebarWidth = ref(initialSidebarWidth());
   const workspaceRoot = ref<string | null>(null);
   const expandedDirectories = ref<string[]>([]);
   const selectedTreePath = ref<string | null>(null);
   const documentTabs = ref<DocumentTab[]>([]);
   const activeTabId = ref<string | null>(null);
+  const recentFiles = ref<string[]>([]);
   const fontFamily = ref("system");
   const fontSize = ref(17);
   const documentZoom = ref(100);
@@ -106,6 +109,19 @@ export const useUiStore = defineStore("ui", () => {
 
   function toggleSidebar(): void {
     sidebarVisible.value = !sidebarVisible.value;
+  }
+
+  function showSidebarView(view: SidebarView): void {
+    sidebarView.value = view;
+    sidebarVisible.value = true;
+  }
+
+  function rememberRecentFile(path: string): void {
+    recentFiles.value = [path, ...recentFiles.value.filter((entry) => entry !== path)].slice(0, 10);
+  }
+
+  function forgetRecentFile(path: string): void {
+    recentFiles.value = recentFiles.value.filter((entry) => entry !== path);
   }
 
   function closeSidebar(): void {
@@ -174,12 +190,14 @@ export const useUiStore = defineStore("ui", () => {
     darkThemeId,
     editorMode,
     sidebarVisible,
+    sidebarView,
     sidebarWidth,
     workspaceRoot,
     expandedDirectories,
     selectedTreePath,
     documentTabs,
     activeTabId,
+    recentFiles,
     fontFamily,
     fontSize,
     documentZoom,
@@ -195,6 +213,9 @@ export const useUiStore = defineStore("ui", () => {
     toggleTheme,
     toggleEditorMode,
     toggleSidebar,
+    showSidebarView,
+    rememberRecentFile,
+    forgetRecentFile,
     closeSidebar,
     setSidebarWidth,
     setDocumentTabs,

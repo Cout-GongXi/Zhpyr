@@ -3,18 +3,22 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
+  ref,
   shallowRef,
   useTemplateRef,
   watch,
 } from "vue";
-import type { EditorView } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 import {
+  atomicDocumentContextFacet,
+  atomicPlatformServicesFacet,
   scrollToAtomicOutlineItem,
   chooseAndInsertImages,
   type AtomicOutlineItem,
   type AtomicOutlineSnapshot,
 } from "@zphyr/atomic-editor";
-import { redo, undo } from "@codemirror/commands";
+import { redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
+import { EditorSelection } from "@codemirror/state";
 import { NButton } from "naive-ui";
 import SidebarPanel from "./SidebarPanel.vue";
 import {
@@ -49,9 +53,11 @@ import {
   createWorkspaceFile,
   deleteWorkspaceEntry,
   duplicateWorkspaceFile,
+  listWorkspaceDirectory,
   openWorkspaceWindow,
   renameWorkspaceEntry,
   revealWorkspaceEntry,
+  setWorkspaceRoot,
   showWorkspaceEntryProperties,
   type WorkspaceTreeEvent,
 } from "../workspace/tauri-workspace";
@@ -77,7 +83,20 @@ import {
   appCommands,
   commandFromKeyboardEvent,
   type AppCommandId,
+  type AppCommandPayload,
 } from "../commands/registry";
+import {
+  changeHeadingLevel,
+  insertBlock,
+  insertTable,
+  selectAll,
+  setHeading,
+  toggleInline,
+  toggleLinePrefix,
+} from "../editor/markdown-commands";
+import { copySelectionAs, pastePlainText } from "../editor/clipboard-commands";
+import { isThemeId, themeDefinition } from "../theme";
+import { syncNativeMenuState } from "../commands/native-menu";
 import { requestAppInput } from "../ui/input-dialog";
 import { chooseUi, confirmUi, messageUi } from "../ui/feedback";
 import { listenForNativeDrops } from "../editor/atomic-platform";
@@ -101,6 +120,8 @@ const pane = useTemplateRef<HTMLElement>("pane");
 const editorView = shallowRef<EditorView>();
 const outlineItems = shallowRef<readonly AtomicOutlineItem[]>([]);
 const activeOutlineId = shallowRef<string | null>(null);
+const searchQuery = ref("");
+const searchResults = shallowRef<readonly { from: number; to: number; line: number; preview: string }[]>([]);
 let currentDocumentId = "welcome";
 let currentPath: string | undefined;
 let sessionManager: DocumentSessionManager | undefined;
@@ -120,6 +141,8 @@ let resizeStartWidth = 0;
 let pendingSidebarWidth: number | undefined;
 let resizeFrame = 0;
 let sessionPersistenceTimer = 0;
+let nativeMenuTimer = 0;
+let lastNativeMenuState = "";
 let sessionPersistenceQueue: Promise<unknown> = Promise.resolve();
 let autoSaveQueue: Promise<unknown> = Promise.resolve();
 let isShuttingDown = false;
@@ -176,6 +199,8 @@ watch(
     ui.enableModWheelZoom,
     ui.editorMode,
     ui.sidebarVisible,
+    ui.sidebarView,
+    ui.recentFiles,
     ui.showSidebarOnStartup,
     ui.startupBehavior,
     ui.startupDirectory,
@@ -184,6 +209,41 @@ watch(
   ],
   () => scheduleSessionPersistence(),
 );
+
+watch(
+  () => [ui.sidebarVisible, ui.sidebarView, ui.editorMode, ui.themeId, ui.activeTabId, ui.recentFiles] as const,
+  () => scheduleNativeMenuSync(),
+  { deep: true },
+);
+
+function scheduleNativeMenuSync(): void {
+  if (!isDesktopRuntime()) return;
+  if (nativeMenuTimer) window.clearTimeout(nativeMenuTimer);
+  nativeMenuTimer = window.setTimeout(() => {
+    nativeMenuTimer = 0;
+    const view = editorView.value;
+    const session = sessionManager?.activeSession();
+    const line = view?.state.doc.lineAt(view.state.selection.main.head).text ?? "";
+    const state = {
+      hasDocument: Boolean(session),
+      hasPath: Boolean(session?.tab.path),
+      hasSelection: Boolean(view && !view.state.selection.main.empty),
+      hasImage: Boolean(view && /!\[[^\]]*\]\([^)]+\)/.test(line)),
+      editable: Boolean(view && !view.state.readOnly && session),
+      canUndo: Boolean(view && undoDepth(view.state) > 0),
+      canRedo: Boolean(view && redoDepth(view.state) > 0),
+      sidebarVisible: ui.sidebarVisible,
+      sidebarView: ui.sidebarView,
+      editorMode: ui.editorMode,
+      themeId: ui.themeId,
+      recentFiles: [...ui.recentFiles],
+    };
+    const signature = JSON.stringify(state);
+    if (signature === lastNativeMenuState) return;
+    lastNativeMenuState = signature;
+    void syncNativeMenuState(state).catch((error) => console.error("Failed to sync native menu", error));
+  }, 60);
+}
 
 function scheduleSessionPersistence(delay = 1_200): void {
   if (!isDesktopRuntime() || isShuttingDown) return;
@@ -213,6 +273,8 @@ function queueSessionPersistence(): Promise<unknown> {
     enableModWheelZoom: ui.enableModWheelZoom,
     defaultEditorMode: ui.editorMode,
     sidebarVisible: ui.sidebarVisible,
+    sidebarView: ui.sidebarView,
+    recentFiles: ui.recentFiles,
     showSidebarOnStartup: ui.showSidebarOnStartup,
     startupBehavior: ui.startupBehavior,
     startupDirectory: ui.startupDirectory,
@@ -378,6 +440,8 @@ async function restoreConfiguredSession(): Promise<boolean> {
   ui.editorMode = persisted.ui.defaultEditorMode;
   ui.showSidebarOnStartup = persisted.ui.showSidebarOnStartup;
   ui.sidebarVisible = persisted.ui.showSidebarOnStartup;
+  ui.sidebarView = persisted.ui.sidebarView;
+  ui.recentFiles = [...persisted.ui.recentFiles];
   ui.startupBehavior = persisted.ui.startupBehavior;
   ui.startupDirectory = persisted.ui.startupDirectory;
   ui.autoSaveOnTabSwitch = persisted.ui.autoSaveOnTabSwitch;
@@ -514,6 +578,7 @@ function syncActiveSession(): void {
   currentDocumentId = session?.tab.documentId ?? "welcome";
   currentPath = session?.tab.path ?? undefined;
   ui.activeCharacterCount = session?.state.doc.length ?? 0;
+  updateDocumentSearch(searchQuery.value);
 }
 
 async function autoSaveSession(session: DocumentSession): Promise<boolean> {
@@ -637,14 +702,15 @@ async function openMarkdownPaths(paths: readonly string[]): Promise<void> {
   for (const path of markdownPaths) await openWorkspaceMarkdown(path);
 }
 
-async function openWorkspaceMarkdown(path: string): Promise<void> {
-  if (busy) return;
+async function openWorkspaceMarkdown(path: string): Promise<boolean> {
+  if (busy) return false;
   const existing = ui.documentTabs.find(
     (tab) => tab.path === normalizeDocumentPath(path),
   );
-  if (existing) {
-    activateTab(existing.id);
-    return;
+    if (existing) {
+      activateTab(existing.id);
+      ui.rememberRecentFile(existing.path!);
+      return true;
   }
 
   try {
@@ -654,12 +720,163 @@ async function openWorkspaceMarkdown(path: string): Promise<void> {
       await watchDocument(metadata.documentId, metadata.path);
     }
     ui.selectedTreePath = metadata.path;
+    ui.rememberRecentFile(metadata.path);
+    return true;
   } catch (error) {
     console.error("Failed to open workspace document", error);
     ui.statusText = "打开失败";
+    return false;
   } finally {
     busy = false;
   }
+}
+
+async function openRecentFile(path?: string): Promise<void> {
+  if (!path) return;
+  const opened = await openWorkspaceMarkdown(path);
+  if (!opened) {
+    ui.forgetRecentFile(path);
+    ui.statusText = "最近文件已不存在";
+  }
+}
+
+async function collectWorkspaceMarkdown(path: string, found: string[], limit = 5_000): Promise<void> {
+  if (found.length >= limit) return;
+  const children = await listWorkspaceDirectory(path);
+  for (const child of children) {
+    if (found.length >= limit) break;
+    if (child.isDirectory) await collectWorkspaceMarkdown(child.path, found, limit);
+    else if (child.isMarkdown) found.push(child.path);
+  }
+}
+
+async function quickOpen(): Promise<void> {
+  if (!ui.workspaceRoot) {
+    ui.statusText = "请先选择工作目录";
+    ui.showSidebarView("files");
+    return;
+  }
+  const query = await requestAppInput({ title: "快速打开", label: "输入文件名或路径", value: "", confirmText: "搜索" });
+  if (query === null) return;
+  try {
+    const paths: string[] = [];
+    await collectWorkspaceMarkdown(ui.workspaceRoot, paths);
+    const needle = query.trim().toLocaleLowerCase();
+    const matches = paths.filter((path) => path.toLocaleLowerCase().includes(needle)).slice(0, 20);
+    if (!matches.length) { ui.statusText = "没有匹配的 Markdown 文件"; return; }
+    const selected = matches.length === 1 ? matches[0] : await chooseUi(
+      "快速打开",
+      `找到 ${matches.length} 个匹配文件`,
+      matches.map((path) => ({ value: path, label: path.slice(ui.workspaceRoot!.length).replace(/^[/\\]/, "") })),
+    );
+    if (selected) await openWorkspaceMarkdown(selected);
+  } catch (error) {
+    console.error("Quick open failed", error);
+    ui.statusText = "快速打开失败";
+  }
+}
+
+function updateDocumentSearch(query: string): void {
+  searchQuery.value = query;
+  const view = editorView.value;
+  const needle = query.toLocaleLowerCase();
+  if (!view || !needle) { searchResults.value = []; return; }
+  const results: Array<{ from: number; to: number; line: number; preview: string }> = [];
+  for (let number = 1; number <= view.state.doc.lines && results.length < 500; number += 1) {
+    const line = view.state.doc.line(number);
+    const haystack = line.text.toLocaleLowerCase();
+    let offset = 0;
+    while (results.length < 500) {
+      const match = haystack.indexOf(needle, offset);
+      if (match < 0) break;
+      results.push({ from: line.from + match, to: line.from + match + query.length, line: number, preview: line.text.trim().slice(0, 160) });
+      offset = match + Math.max(1, needle.length);
+    }
+  }
+  searchResults.value = results;
+}
+
+function selectSearchResult(from: number, to: number): void {
+  const view = editorView.value;
+  if (!view) return;
+  view.dispatch({ selection: EditorSelection.single(from, to), effects: EditorView.scrollIntoView(from, { y: "center" }) });
+  view.focus();
+}
+
+function stepSearchResult(direction: -1 | 1): void {
+  const view = editorView.value;
+  const results = searchResults.value;
+  if (!view || !results.length) return;
+  const head = view.state.selection.main.head;
+  let index = results.findIndex((result) => result.from >= head);
+  if (index < 0) index = 0;
+  if (direction < 0) index = (index - 1 + results.length) % results.length;
+  else if (results[index]?.from === head) index = (index + 1) % results.length;
+  selectSearchResult(results[index].from, results[index].to);
+}
+
+async function showSearch(): Promise<void> {
+  ui.showSidebarView("search");
+  await nextTick();
+  document.querySelector<HTMLInputElement>("#zphyr-sidebar-search input")?.focus();
+}
+
+async function activeFileAction(action: "properties" | "reveal" | "revealTree" | "delete"): Promise<void> {
+  const session = sessionManager?.activeSession();
+  if (!session?.tab.path) { ui.statusText = "请先保存当前文档"; return; }
+  const path = session.tab.path;
+  const separator = path.includes("\\") ? "\\" : "/";
+  const parent = path.slice(0, path.lastIndexOf(separator)) || separator;
+  const root = ui.workspaceRoot;
+  const withinRoot = root && (path === root || path.startsWith(`${root.replace(/[\\/]$/, "")}${separator}`));
+  if (!withinRoot) {
+    const registered = await setWorkspaceRoot(parent);
+    ui.workspaceRoot = registered.path;
+  }
+  if (action === "properties") { await showWorkspaceEntryProperties(path); return; }
+  if (action === "reveal") { await revealWorkspaceEntry(path); return; }
+  if (action === "revealTree") {
+    ui.selectedTreePath = path;
+    ui.showSidebarView("files");
+    return;
+  }
+  const warning = session.tab.dirty ? "未保存的修改也会丢失。" : "";
+  if (!await confirmUi({ title: "删除文件", content: `确定将“${session.tab.title}”移入系统废纸篓吗？${warning}`, confirmText: "删除", danger: true })) return;
+  await deleteWorkspaceEntry(path);
+  await sessionManager?.close(session.tab.id, "discard");
+  syncActiveSession();
+  resetEmptyEditor();
+  ui.statusText = "文件已移入废纸篓";
+}
+
+function nativeEditCommand(command: "cut" | "copy" | "paste"): void {
+  editorView.value?.focus();
+  document.execCommand(command);
+}
+
+async function copyCurrentImage(): Promise<void> {
+  const view = editorView.value;
+  if (!view) return;
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  const match = line.text.match(/!\[[^\]]*\]\((?:<)?([^)>\s]+)(?:>)?(?:\s+["'][^"']*["'])?\)/);
+  if (!match) { ui.statusText = "光标不在图片上"; return; }
+  const platform = view.state.facet(atomicPlatformServicesFacet);
+  const context = view.state.facet(atomicDocumentContextFacet);
+  if (!platform.setImageClipboard) return;
+  await platform.setImageClipboard(match[1], false, context);
+  ui.statusText = "图片已复制";
+}
+
+async function insertCustomTable(argument?: string): Promise<void> {
+  const view = editorView.value;
+  if (!view) return;
+  let value = argument ?? "3x3";
+  if (value === "custom") {
+    value = await requestAppInput({ title: "插入表格", label: "行数 × 列数", value: "3x3", confirmText: "插入" }) ?? "";
+  }
+  const match = value.match(/^(\d+)\s*[x×]\s*(\d+)$/i);
+  if (!match) { ui.statusText = "请输入例如 3x4 的表格尺寸"; return; }
+  insertTable(view, Number(match[1]), Number(match[2]));
 }
 
 async function createTabSibling(path: string, directory: boolean): Promise<void> {
@@ -991,6 +1208,7 @@ async function saveSession(session: DocumentSession, saveAs: boolean): Promise<b
       await watchDocument(session.tab.documentId, path);
     }
     sessionManager?.markSaved(session.tab.id, path, "UTF-8");
+    ui.rememberRecentFile(path);
     syncActiveSession();
     ui.statusText = "已保存";
     return true;
@@ -1089,30 +1307,78 @@ function handleGlobalShortcut(event: KeyboardEvent): void {
   const command = commandFromKeyboardEvent(event);
   if (!command) return;
   event.preventDefault();
-  void appCommands.execute(command);
+  void appCommands.execute(command.id, command.argument);
 }
 
 function registerCommands(): void {
+  const withView = (run: (view: EditorView, argument?: string) => unknown) => (argument?: string) => {
+    const view = editorView.value;
+    if (view) run(view, argument);
+  };
   commandDisposers.push(
     appCommands.register("file.new", newFile),
     appCommands.register("file.open", openFile),
+    appCommands.register("file.openRecent", openRecentFile),
+    appCommands.register("file.quickOpen", quickOpen),
     appCommands.register("file.save", saveFile),
     appCommands.register("file.saveAs", saveFileAs),
     appCommands.register("file.closeTab", async () => {
       if (ui.activeTabId) await closeTab(ui.activeTabId);
     }),
+    appCommands.register("file.properties", () => activeFileAction("properties")),
+    appCommands.register("file.revealTree", () => activeFileAction("revealTree")),
+    appCommands.register("file.reveal", () => activeFileAction("reveal")),
+    appCommands.register("file.delete", () => activeFileAction("delete")),
     appCommands.register("edit.undo", () => {
       if (editorView.value) undo(editorView.value);
     }),
     appCommands.register("edit.redo", () => {
       if (editorView.value) redo(editorView.value);
     }),
+    appCommands.register("edit.cut", () => nativeEditCommand("cut")),
+    appCommands.register("edit.copy", () => nativeEditCommand("copy")),
+    appCommands.register("edit.paste", () => nativeEditCommand("paste")),
+    appCommands.register("edit.selectAll", withView((view) => selectAll(view))),
+    appCommands.register("edit.copyImage", copyCurrentImage),
+    appCommands.register("edit.copyPlain", withView((view) => copySelectionAs(view, "plain"))),
+    appCommands.register("edit.copyMarkdown", withView((view) => copySelectionAs(view, "markdown"))),
+    appCommands.register("edit.copyHtml", withView((view) => copySelectionAs(view, "html-source"))),
+    appCommands.register("edit.copySimplified", withView((view) => copySelectionAs(view, "simplified"))),
+    appCommands.register("edit.pastePlain", async () => { if (editorView.value) await pastePlainText(editorView.value); }),
     appCommands.register("edit.insertImage", async () => {
       if (editorView.value) await chooseAndInsertImages(editorView.value);
     }),
+    appCommands.register("paragraph.heading", withView((view, argument) => setHeading(view, Number(argument ?? 0)))),
+    appCommands.register("paragraph.promote", withView((view) => changeHeadingLevel(view, -1))),
+    appCommands.register("paragraph.demote", withView((view) => changeHeadingLevel(view, 1))),
+    appCommands.register("paragraph.table", insertCustomTable),
+    appCommands.register("paragraph.mathBlock", withView((view) => insertBlock(view, "math"))),
+    appCommands.register("paragraph.codeBlock", withView((view) => insertBlock(view, "code"))),
+    appCommands.register("paragraph.quote", withView((view) => toggleLinePrefix(view, "quote"))),
+    appCommands.register("paragraph.orderedList", withView((view) => toggleLinePrefix(view, "ordered"))),
+    appCommands.register("paragraph.unorderedList", withView((view) => toggleLinePrefix(view, "unordered"))),
+    appCommands.register("paragraph.taskList", withView((view) => toggleLinePrefix(view, "task"))),
+    appCommands.register("format.bold", withView((view) => toggleInline(view, "**"))),
+    appCommands.register("format.italic", withView((view) => toggleInline(view, "*"))),
+    appCommands.register("format.underline", withView((view) => toggleInline(view, "<u>", "</u>"))),
+    appCommands.register("format.code", withView((view) => toggleInline(view, "`"))),
+    appCommands.register("format.inlineMath", withView((view) => toggleInline(view, "$"))),
+    appCommands.register("format.strike", withView((view) => toggleInline(view, "~~"))),
+    appCommands.register("format.comment", withView((view) => toggleInline(view, "<!-- ", " -->"))),
+    appCommands.register("format.link", withView((view) => toggleInline(view, "[", "](https://)"))),
     appCommands.register("view.toggleSidebar", ui.toggleSidebar),
     appCommands.register("view.toggleTheme", ui.toggleTheme),
     appCommands.register("view.toggleSourceMode", ui.toggleEditorMode),
+    appCommands.register("view.files", () => ui.showSidebarView("files")),
+    appCommands.register("view.outline", () => ui.showSidebarView("outline")),
+    appCommands.register("view.search", showSearch),
+    appCommands.register("theme.select", (argument) => {
+      if (!isThemeId(argument)) return;
+      const definition = themeDefinition(argument);
+      ui.colorMode = definition.scheme;
+      if (definition.scheme === "light") ui.lightThemeId = argument;
+      else ui.darkThemeId = argument;
+    }),
     appCommands.register("app.openSettings", ui.openSettings),
   );
 }
@@ -1120,9 +1386,9 @@ function registerCommands(): void {
 async function listenForNativeCommands(): Promise<Unlisten> {
   if (!isDesktopRuntime()) return () => undefined;
   const { listen } = await import("@tauri-apps/api/event");
-  return listen<{ id: string }>("app-command", (event) => {
-    const id = event.payload.id as AppCommandId;
-    if (APP_COMMANDS.some((command) => command.id === id)) void appCommands.execute(id);
+  return listen<AppCommandPayload>("app-command", (event) => {
+    const { id, argument } = event.payload;
+    if (APP_COMMANDS.some((command) => command.id === id)) void appCommands.execute(id, argument);
   });
 }
 
@@ -1264,10 +1530,15 @@ onMounted(async () => {
       ui.setDocumentTabs(tabs, activeTabId);
       syncActiveSession();
       scheduleSessionPersistence();
+      scheduleNativeMenuSync();
     },
     onDocumentContentChange(session) {
       ui.activeCharacterCount = session.state.doc.length;
+      if (session.tab.id === ui.activeTabId && searchQuery.value) updateDocumentSearch(searchQuery.value);
       scheduleSessionPersistence();
+    },
+    onEditorUpdate(update) {
+      if (update.selectionSet || update.docChanged) scheduleNativeMenuSync();
     },
     onSave: (session) => saveSession(session, false),
     onCloseDocument: async (documentId) => {
@@ -1275,7 +1546,11 @@ onMounted(async () => {
     },
   });
   registerCommands();
-  window.addEventListener("keydown", handleGlobalShortcut);
+  scheduleNativeMenuSync();
+  // Capture application shortcuts before CodeMirror's default keymap. In
+  // particular CodeMirror binds Mod-/ to line comments, while Zphyr reserves
+  // it for switching between source and live-preview modes.
+  window.addEventListener("keydown", handleGlobalShortcut, true);
   window.addEventListener("blur", handleWindowBlur);
   window.addEventListener("zphyr-asset-error", handleAssetError);
   disposeFontReady = onEditorFontsReady(requestEditorLayoutMeasure);
@@ -1309,7 +1584,8 @@ onBeforeUnmount(() => {
     window.clearTimeout(sessionPersistenceTimer);
     sessionPersistenceTimer = 0;
   }
-  window.removeEventListener("keydown", handleGlobalShortcut);
+  if (nativeMenuTimer) window.clearTimeout(nativeMenuTimer);
+  window.removeEventListener("keydown", handleGlobalShortcut, true);
   window.removeEventListener("blur", handleWindowBlur);
   window.removeEventListener("zphyr-asset-error", handleAssetError);
   disposeFontReady?.();
@@ -1369,8 +1645,13 @@ defineExpose({
     <SidebarPanel
       :outline-items="outlineItems"
       :active-outline-id="activeOutlineId"
+      :search-query="searchQuery"
+      :search-results="searchResults"
       @open-markdown="openWorkspaceMarkdown"
       @select-outline="selectOutlineItem"
+      @update-search="updateDocumentSearch"
+      @select-search="selectSearchResult"
+      @step-search="stepSearchResult"
       @workspace-event="handleWorkspaceTreeEvent"
     />
     <div

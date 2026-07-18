@@ -6,7 +6,7 @@ import {
   type DarkThemeId,
   type LightThemeId,
 } from "../theme";
-import type { StartupBehavior } from "../stores/ui";
+import type { SidebarView, StartupBehavior } from "../stores/ui";
 
 export type DocumentLoadingState = "idle" | "streaming" | "restoring" | "error";
 
@@ -50,6 +50,8 @@ export interface PersistedUiSettings {
   enableModWheelZoom: boolean;
   defaultEditorMode: EditorMode;
   sidebarVisible: boolean;
+  sidebarView: SidebarView;
+  recentFiles: string[];
   showSidebarOnStartup: boolean;
   startupBehavior: StartupBehavior;
   startupDirectory: string | null;
@@ -67,7 +69,7 @@ export interface PersistedAppSession {
   drafts: PersistedDraftReference[];
 }
 
-export const APP_SESSION_SCHEMA_VERSION = 4;
+export const APP_SESSION_SCHEMA_VERSION = 5;
 
 const LEGACY_LIGHT_THEME_MAP: Record<string, LightThemeId> = {
   paper: "paper",
@@ -131,6 +133,8 @@ export function isPersistedAppSession(value: unknown): value is PersistedAppSess
     typeof ui.documentZoom === "number" &&
     typeof ui.enableModWheelZoom === "boolean" &&
     typeof ui.sidebarVisible === "boolean" &&
+    ["files", "outline", "search"].includes(ui.sidebarView) &&
+    Array.isArray(ui.recentFiles) && ui.recentFiles.every((path) => typeof path === "string") &&
     typeof ui.showSidebarOnStartup === "boolean" &&
     ["specific-directory", "new-file", "last-workspace-files", "last-file"].includes(ui.startupBehavior) &&
     (ui.startupDirectory === null || typeof ui.startupDirectory === "string") &&
@@ -142,13 +146,13 @@ export function migratePersistedAppSession(value: unknown): PersistedAppSession 
   if (isPersistedAppSession(value)) return value;
   if (!value || typeof value !== "object") return null;
   const previous = value as Partial<PersistedAppSession> & { ui?: Record<string, unknown> };
-  if (previous.schemaVersion === 3 && hasSessionShape(previous)) {
+  if ((previous.schemaVersion === 3 || previous.schemaVersion === 4) && hasSessionShape(previous)) {
     const lightTheme = LEGACY_LIGHT_THEME_MAP[String(previous.ui?.lightTheme ?? "")] ?? "paper";
     const darkTheme = LEGACY_DARK_THEME_MAP[String(previous.ui?.darkTheme ?? "")] ?? "catppuccin-macchiato";
     const migrated = {
       ...previous,
       schemaVersion: APP_SESSION_SCHEMA_VERSION,
-      ui: { ...previous.ui, lightTheme, darkTheme },
+      ui: { ...previous.ui, lightTheme, darkTheme, sidebarView: "files", recentFiles: [] },
     };
     return isPersistedAppSession(migrated) ? migrated : null;
   }
@@ -175,6 +179,8 @@ export function migratePersistedAppSession(value: unknown): PersistedAppSession 
       enableModWheelZoom: false,
       defaultEditorMode: mode,
       sidebarVisible: Boolean(legacyUi.sidebarVisible),
+      sidebarView: "files",
+      recentFiles: [],
       showSidebarOnStartup: Boolean(legacyUi.sidebarVisible),
       startupBehavior: legacyUi.restoreLastSession ? "last-workspace-files" : "new-file",
       startupDirectory: legacyUi.defaultOpenDirectory ?? null,

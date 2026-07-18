@@ -1,6 +1,6 @@
 {
   "name": "zphyr",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -38,6 +38,7 @@
     "@vicons/ionicons5": "0.13.0",
     "@zphyr/atomic-editor": "file:packages/atomic-editor",
     "naive-ui": "2.44.1",
+    "marked": "^16.4.2",
     "pinia": "^3.0.3",
     "vue": "^3.5.21"
   },

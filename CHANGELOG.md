@@ -4,14 +4,22 @@ All notable changes to Zphyr are documented here. The project follows Keep a Cha
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-07-18
+
 ### Added
 
+- Added focused-window native File/Edit/Paragraph/Format/View/Theme menus, cross-platform shortcuts, Markdown formatting commands, recent/quick-open files, and sidebar document search.
+- Added Markdown-aware clipboard copy and paste with `text/markdown` and `text/x-markdown` preservation.
 - Added validated, hash-deduplicated TTF/OTF editor-font imports with persistent app-data storage, multi-window registration, deletion, and system-font fallback.
 - Added CommonMark inline-code spans inside Atomic table cells.
 - Added six purpose-built reading and writing themes: Paper, GitHub Light, Editorial, GitHub Dark, Catppuccin Macchiato, and Midnight Ink.
 
 ### Changed
 
+- Selecting a workspace directory now switches the sidebar directly to the Files view.
+- Sidebar file/outline switching, workspace selection, and search now use a compact toolbar that appears on sidebar hover; the Zphyr title aligns beside the macOS traffic lights.
+- Semantic HTML clipboard payloads now convert to Markdown when the source application omits Markdown MIME types.
+- Session schema v5 now persists the active sidebar view and the ten most recent Markdown paths while preserving v1–v4 migration.
 - Safe HTML blocks now render in the natural document flow, preserve a restricted inline-style subset, and resolve relative images through the current Markdown asset context.
 - Workspace folders now use one controlled single-click load/expand/collapse path with shared in-flight requests, retryable failures, refresh generations, and drag-hover reuse.
 - Font and size controls use compact fixed dimensions and imported fonts apply consistently to source, WYSIWYG, tables, headings, and HTML Shadow DOM content.
@@ -21,6 +29,9 @@ All notable changes to Zphyr are documented here. The project follows Keep a Cha
 
 ### Fixed
 
+- Inactive sidebar views no longer mount hidden large-document outline trees, keeping the renderer below the release memory ceiling.
+- The native workspace directory picker now follows the system language, including Chinese AppKit controls on macOS.
+- Command/Ctrl + `/` now reaches Zphyr before CodeMirror's comment binding and reliably toggles source mode.
 - WYSIWYG selections now follow actual glyphs across prose and fenced code without painting line-end, paragraph, newline, or hidden-fence rectangles; source mode keeps CodeMirror multi-selection rendering.
 - Scaled local images now apply explicit intrinsic dimensions after metadata loading, avoiding WKWebView-specific CSS zoom failures.
 - Repeated folder clicks no longer race Naive UI loading callbacks or leave a folder loading without expanding.

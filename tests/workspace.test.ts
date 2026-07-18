@@ -6,6 +6,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useUiStore } from "../src/stores/ui";
 import { workspaceNodeFromFilePath } from "../src/workspace/context-menu";
+import { workspaceDialogTitle } from "../src/workspace/tauri-workspace";
 
 function readSource(path: string): string {
   return readFileSync(resolve(path), "utf8");
@@ -18,6 +19,13 @@ describe("phase five workspace tree", () => {
       value: { getItem: () => null, setItem: () => undefined },
     });
     setActivePinia(createPinia());
+  });
+
+  it("localizes the native workspace picker from the system language", () => {
+    expect(workspaceDialogTitle(["zh-CN", "en-US"])).toBe("选择工作目录");
+    expect(workspaceDialogTitle(["zh-Hant-TW"])).toBe("選擇工作目錄");
+    expect(workspaceDialogTitle(["en-US"])).toBe("Select Workspace Folder");
+    expect(workspaceDialogTitle(["en-US", "zh-CN"])).toBe("Select Workspace Folder");
   });
 
   it("stores workspace navigation metadata without Markdown content", () => {

@@ -9,6 +9,7 @@ import { autoCloseCodeFence, extendEmphasisPair, startAsteriskList } from "./edi
 import { highlightMarkdown } from "./highlight";
 import { imageBlocks } from "./image-blocks";
 import { imageAssetEditing } from "./image-assets";
+import { markdownClipboard } from "./markdown-clipboard";
 import { inlinePreview } from "./inline-preview";
 import { tables } from "./table-widget";
 import { atomicCompositionGuard } from "./composition";
@@ -86,6 +87,7 @@ export function atomicEditorExtensions({ mode, platform: overrides = {} }: Atomi
     autoCloseCodeFence,
     atomicCompositionGuard(),
     imageAssetEditing(),
+    markdownClipboard(),
     atomicDocumentIndexField,
     markdown({
       base: markdownLanguage,

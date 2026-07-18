@@ -3,14 +3,20 @@ import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, wat
 import {
   NButton,
   NDropdown,
+  NEmpty,
+  NIcon,
   NInput,
-  NTabPane,
-  NTabs,
   NTooltip,
   NTree,
   type DropdownOption,
   type TreeOption,
 } from "naive-ui";
+import {
+  DocumentTextOutline,
+  FolderOpenOutline,
+  ListOutline,
+  SearchOutline,
+} from "@vicons/ionicons5";
 import type { AtomicOutlineItem } from "@zphyr/atomic-editor";
 import { useUiStore } from "../stores/ui";
 import {
@@ -46,13 +52,17 @@ const emit = defineEmits<{
   openMarkdown: [path: string];
   selectOutline: [item: AtomicOutlineItem];
   workspaceEvent: [event: WorkspaceTreeEvent];
+  updateSearch: [query: string];
+  selectSearch: [from: number, to: number];
+  stepSearch: [direction: -1 | 1];
 }>();
 const props = defineProps<{
   outlineItems: readonly AtomicOutlineItem[];
   activeOutlineId: string | null;
+  searchQuery: string;
+  searchResults: readonly { from: number; to: number; line: number; preview: string }[];
 }>();
 const ui = useUiStore();
-const activeView = ref<"files" | "outline">("files");
 const treeChildren = shallowRef<Record<string, WorkspaceNode[]>>({});
 const loadingDirectories = shallowRef<ReadonlySet<string>>(new Set());
 const directoryLoadPromises = new Map<string, Promise<boolean>>();
@@ -130,6 +140,7 @@ async function selectWorkspace(): Promise<void> {
     if (!root) { ui.statusText = "工作目录仅在桌面端可用"; return; }
     registeredWorkspaceRoot = root.path;
     ui.workspaceRoot = root.path;
+    ui.showSidebarView("files");
     ui.selectedTreePath = null;
     ui.expandedDirectories = [];
     workspaceGeneration += 1;
@@ -478,18 +489,53 @@ watch(() => ui.workspaceRoot, async (root, previousRoot) => {
   } catch (error) { console.error("Failed to restore workspace", error); ui.statusText = "工作目录恢复失败"; }
 });
 
+watch(
+  () => [ui.selectedTreePath, ui.sidebarView] as const,
+  async ([path, view]) => {
+    const root = ui.workspaceRoot;
+    if (!path || !root || view !== "files" || !path.startsWith(root)) return;
+    const separator = root.includes("\\") ? "\\" : "/";
+    const segments = path.slice(root.length).split(/[\\/]/).filter(Boolean);
+    let parent = root;
+    for (const segment of segments.slice(0, -1)) {
+      parent = `${parent.replace(/[\\/]$/, "")}${separator}${segment}`;
+      await loadDirectory(parent);
+      if (!ui.expandedDirectories.includes(parent)) ui.expandedDirectories = [...ui.expandedDirectories, parent];
+    }
+  },
+);
+
 onBeforeUnmount(() => { unlistenWorkspace?.(); if (refreshTimer) window.clearTimeout(refreshTimer); if (hoverExpandTimer) window.clearTimeout(hoverExpandTimer); });
 </script>
 
 <template>
   <aside class="outline-sidebar" aria-label="侧栏" :aria-hidden="!ui.sidebarVisible">
-    <div class="sidebar-brand">Zphyr</div>
-    <NTabs v-model:value="activeView" class="sidebar-tabs" type="segment" size="small" animated>
-      <NTabPane name="files" tab="文件">
-        <section class="workspace-panel" @contextmenu="showWorkspaceBackgroundMenu">
-          <div class="workspace-toolbar">
-            <NTooltip><template #trigger><NButton size="small" @click="selectWorkspace">选择目录</NButton></template>选择工作目录</NTooltip>
-          </div>
+    <header class="sidebar-view-header">
+      <div class="sidebar-view-header__leading">
+        <NTooltip><template #trigger>
+          <NButton
+            quaternary circle class="sidebar-view-action"
+            :aria-label="ui.sidebarView === 'outline' ? '切换到文件' : '切换到大纲'"
+            @click="ui.showSidebarView(ui.sidebarView === 'outline' ? 'files' : 'outline')"
+          ><template #icon><NIcon><ListOutline v-if="ui.sidebarView === 'outline'" /><DocumentTextOutline v-else /></NIcon></template></NButton>
+        </template>{{ ui.sidebarView === "outline" ? "切换到文件" : "切换到大纲" }}</NTooltip>
+        <NTooltip><template #trigger>
+          <NButton quaternary circle class="sidebar-view-action" aria-label="选择目录" @click="selectWorkspace">
+            <template #icon><NIcon><FolderOpenOutline /></NIcon></template>
+          </NButton>
+        </template>选择目录</NTooltip>
+      </div>
+      <div class="sidebar-view-header__title">{{ ui.sidebarView === "files" ? "文件" : ui.sidebarView === "outline" ? "大纲" : "搜索" }}</div>
+      <div class="sidebar-view-header__trailing">
+        <NTooltip><template #trigger>
+          <NButton quaternary circle class="sidebar-view-action" aria-label="搜索" @click="ui.showSidebarView('search')">
+            <template #icon><NIcon><SearchOutline /></NIcon></template>
+          </NButton>
+        </template>搜索当前文档</NTooltip>
+      </div>
+    </header>
+    <div class="sidebar-view-content">
+      <section v-if="ui.sidebarView === 'files'" class="workspace-panel" @contextmenu="showWorkspaceBackgroundMenu">
           <div v-if="ui.workspaceRoot" class="workspace-root" :title="ui.workspaceRoot">{{ workspaceName }}</div>
           <NInput
             v-if="creating"
@@ -515,10 +561,8 @@ onBeforeUnmount(() => { unlistenWorkspace?.(); if (refreshTimer) window.clearTim
             @update:selected-keys="handleWorkspaceSelection"
             @update:expanded-keys="handleWorkspaceExpandedKeys"
           />
-        </section>
-      </NTabPane>
-      <NTabPane name="outline" tab="大纲">
-        <section class="atomic-outline-panel" aria-label="文档大纲">
+      </section>
+      <section v-else-if="ui.sidebarView === 'outline'" class="atomic-outline-panel" aria-label="文档大纲">
           <div v-if="props.outlineItems.length === 0" class="sidebar-empty">当前文档没有标题</div>
           <NTree
             v-else
@@ -528,9 +572,29 @@ onBeforeUnmount(() => { unlistenWorkspace?.(); if (refreshTimer) window.clearTim
             :selected-keys="props.activeOutlineId ? [props.activeOutlineId] : []"
             @update:selected-keys="(_keys, options) => options[0] && emit('selectOutline', (options[0] as OutlineTreeOption).rawItem)"
           />
-        </section>
-      </NTabPane>
-    </NTabs>
+      </section>
+      <section v-else class="sidebar-search" aria-label="文档搜索">
+          <NInput
+            id="zphyr-sidebar-search"
+            :value="props.searchQuery"
+            clearable size="small" placeholder="搜索当前文档"
+            @update:value="emit('updateSearch', $event)"
+          />
+          <div v-if="props.searchQuery" class="sidebar-search__count">{{ props.searchResults.length }} 个匹配</div>
+          <div v-if="props.searchResults.length" class="sidebar-search__steps">
+            <NButton size="tiny" @click="emit('stepSearch', -1)">上一个</NButton>
+            <NButton size="tiny" @click="emit('stepSearch', 1)">下一个</NButton>
+          </div>
+          <NEmpty v-if="props.searchQuery && props.searchResults.length === 0" size="small" description="未找到匹配内容" />
+          <NButton
+            v-for="result in props.searchResults" :key="`${result.from}:${result.to}`"
+            class="sidebar-search__result" quaternary
+            @click="emit('selectSearch', result.from, result.to)"
+          >
+            <span>第 {{ result.line }} 行</span><small>{{ result.preview }}</small>
+          </NButton>
+      </section>
+    </div>
     <NDropdown
       trigger="manual" placement="bottom-start"
       :x="menuX" :y="menuY" :show="menuVisible" :options="menuOptions"

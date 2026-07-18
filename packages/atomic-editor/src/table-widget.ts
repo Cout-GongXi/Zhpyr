@@ -22,6 +22,7 @@ import { matchHighlight } from './highlight';
 import { treeGrowthEffect, treeProgressPlugin } from './tree-progress';
 import { readOnlyFacet } from './read-only';
 import { atomicPlatformServicesFacet, atomicTransactionOrigin } from './platform';
+import { clipboardHtmlToMarkdown } from './html-to-markdown';
 
 // GFM tables as a WYSIWYG block widget.
 //
@@ -1085,14 +1086,22 @@ function attachCellEditing(
     commit();
   });
 
-  // Paste: drop clipboard content in as a single line of plain text.
+  // Paste: prefer Markdown-aware clipboard payloads, then flatten the
+  // selected source into one safe table-cell line.
   // Without this, pasted rich HTML, newlines, or pipes land in the cell
   // verbatim; newlines and `|` corrupt the row. We flatten whitespace
   // and strip markup here, and `escapeCell` neutralizes any literal `|`
   // on serialize.
   source.addEventListener('paste', (event) => {
     event.preventDefault();
-    const text = (event.clipboardData?.getData('text/plain') ?? '')
+    const html = event.clipboardData?.getData('text/html') ?? '';
+    const text = (
+      event.clipboardData?.getData('text/markdown') ||
+      event.clipboardData?.getData('text/x-markdown') ||
+      clipboardHtmlToMarkdown(html) ||
+      event.clipboardData?.getData('text/plain') ||
+      ''
+    )
       .replace(/\s+/g, ' ')
       .trim();
     const sel = source.ownerDocument.defaultView?.getSelection();
@@ -1112,7 +1121,10 @@ function attachCellEditing(
     const range = selection.getRangeAt(0);
     if (!source.contains(range.commonAncestorContainer)) return;
     event.preventDefault();
-    event.clipboardData?.setData('text/plain', selection.toString());
+    const markdown = selection.toString();
+    event.clipboardData?.setData('text/plain', markdown);
+    event.clipboardData?.setData('text/markdown', markdown);
+    event.clipboardData?.setData('text/x-markdown', markdown);
   });
 
   source.addEventListener('cut', (event) => {

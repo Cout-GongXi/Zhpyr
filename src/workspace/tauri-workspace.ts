@@ -25,10 +25,22 @@ export interface WorkspaceTreeEvent {
 
 export type UnlistenWorkspace = () => void;
 
+export function workspaceDialogTitle(languages?: readonly string[]): string {
+  const preferred = languages ?? (typeof navigator === "undefined" ? [] : navigator.languages);
+  const language = preferred[0] ?? "en";
+  if (/^zh(?:-(?:hant|tw|hk|mo))(?:-|$)/i.test(language)) return "選擇工作目錄";
+  if (/^zh(?:-|$)/i.test(language)) return "选择工作目录";
+  return "Select Workspace Folder";
+}
+
 export async function chooseWorkspaceRoot(): Promise<WorkspaceRoot | undefined> {
   if (!isDesktopRuntime()) return undefined;
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const path = await open({ multiple: false, directory: true });
+  const path = await open({
+    title: workspaceDialogTitle(),
+    multiple: false,
+    directory: true,
+  });
   if (!path) return undefined;
   return setWorkspaceRoot(path);
 }
